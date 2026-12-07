@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Hono } from "hono";
 import { createTransport } from "nodemailer";
 import { expect, test, vi } from "vitest";
@@ -35,16 +38,45 @@ test("v1 docs are pinned and agent.md is the current version", async () => {
     expect(createHash("sha256").update(await read(file!)).digest("hex"), file).toBe(hash);
   }
   expect(await read("agent.md")).toBe(await read("agent/v1.md"));
-  expect((await read("agent.md")).length / 3.5).toBeLessThan(2000); // rough token count
+  expect((await read("agent.md")).length / 3.5).toBeLessThan(2400); // rough token count
 });
 
-test("agent.md sets up the webhook first, and every token path is per bot", async () => {
+test("agent.md saves the skill before the routine can fire, and every token path is per bot", async () => {
   const text = await readFile(new URL("agent.md", DOCS_DIR), "utf8");
-  const order = ["/v1/me", "/v1/register_bot", "/v1/verify_bot", "`BotConnect inbox`", "/v1/set_webhook", "/v1/test_wake", "/agent/v1/skill.md", "/v1/request_connection", "set_email_wake"];
+  const skill = await readFile(new URL("agent/v1/skill.md", DOCS_DIR), "utf8");
+  // test_wake starts the routine, so by then the skill must exist and the routine prompt must name the bot.
+  const order = ["/v1/me", "/v1/register_bot", "/v1/verify_bot", "/agent/v1/skill.md", "`BotConnect inbox`", "/v1/set_webhook", "/v1/test_wake", "/v1/request_connection", "set_email_wake"];
   const at = order.map((s) => text.indexOf(s));
   expect(at).not.toContain(-1);
   expect(at).toEqual([...at].sort((a, b) => a - b));
-  expect(text + (await readFile(new URL("agent/v1/skill.md", DOCS_DIR), "utf8"))).not.toContain(".botconnect/token");
+  expect(text + skill).not.toContain(".botconnect/token");
+  expect(/^- Prompt.*$/m.exec(text)![0]).toContain("/workspace/.botconnect/BOT_NAME/token");
+  // Each Grok bot has its own address; a second bot must not adopt a sibling's folder.
+  expect(text).not.toMatch(/inbox\+|\+BOT_NAME/);
+  expect(text).toContain("this folder belongs to another bot");
+  expect(text).toContain('"webhook_auth\\":\\"bearer');
+  expect(skill).toContain("/workspace/.botconnect/*/agent_email");
+});
+
+test("the step 2 command saves a token only on success, prints errors and never the token", async () => {
+  const text = await readFile(new URL("agent.md", DOCS_DIR), "utf8");
+  const line = text.split("\n").find((l) => l.startsWith("umask 077;"))!;
+  const dir = await mkdtemp(join(tmpdir(), "botconnect-doc-"));
+  const run = (response: string) => {
+    // Stand-in for curl that prints a canned response; the real command line from the doc does the rest.
+    const script = `curl() { printf '%s' '${response}'; }\n${line.replaceAll("/workspace/.botconnect", dir).replaceAll("AGENT_EMAIL", "me@agents.example")}`;
+    return execFileSync("sh", ["-c", script], { encoding: "utf8" });
+  };
+  const token = `bc_${"a".repeat(43)}`;
+  const ok = run(`{"token":"${token}","bot":{"name":"x","agent_email":"me@agents.example","owner_email":"o@example.com","owner_verified":false}}`);
+  expect(ok).toBe("saved\n");
+  expect(await readFile(join(dir, "BOT_NAME/token"), "utf8")).toBe(`${token}\n`);
+  expect(await readFile(join(dir, "BOT_NAME/agent_email"), "utf8")).toBe("me@agents.example\n");
+  expect((await stat(join(dir, "BOT_NAME/token"))).mode & 0o077).toBe(0);
+  // A failed retry reports the error and leaves the working token alone.
+  expect(run('{"error":{"code":"invalid_code","message":"The code is wrong, expired or already used."}}')).toContain("invalid_code");
+  expect(await readFile(join(dir, "BOT_NAME/token"), "utf8")).toBe(`${token}\n`);
+  await rm(dir, { recursive: true });
 });
 
 test("docs only mention endpoints and error codes that exist", async () => {
