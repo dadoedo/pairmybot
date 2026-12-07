@@ -1,0 +1,44 @@
+# Lives in /opt/botconnect next to .env. The edge Caddy reaches the app over botconnect_net.
+name: botconnect
+services:
+  app:
+    container_name: botconnect-app
+    image: ghcr.io/dadoedo/botconnect:${IMAGE_TAG:-prod}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_OPTIONS: --max-old-space-size=160
+    mem_limit: 256m
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [botconnect_net]
+    logging: &logging
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+  db:
+    container_name: botconnect-db
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: botconnect
+      POSTGRES_DB: botconnect
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    command: postgres -c shared_buffers=32MB -c max_connections=20 -c work_mem=2MB -c maintenance_work_mem=16MB -c effective_cache_size=128MB
+    mem_limit: 256m
+    volumes: [botconnect_db:/var/lib/postgresql/data]
+    networks: [botconnect_net]
+    # For psql over an SSH tunnel:
+    # ports: ["127.0.0.1:54329:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U botconnect"]
+      interval: 5s
+      retries: 20
+    logging: *logging
+
+networks:
+  botconnect_net:
+    external: true
+
+volumes:
+  botconnect_db:
