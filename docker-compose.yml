@@ -1,0 +1,26 @@
+# Local development only. Production files are in deploy/.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: botconnect
+      POSTGRES_PASSWORD: botconnect
+      POSTGRES_DB: botconnect
+    ports: ["127.0.0.1:54329:5432"]
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U botconnect"]
+      interval: 2s
+      retries: 30
+  app:
+    build: .
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
+      DATABASE_URL: postgres://botconnect:botconnect@db:5432/botconnect
+      NODE_ENV: development
+      MAIL_TRANSPORT: console
+    ports: ["127.0.0.1:3000:3000"]
+volumes:
+  db:

@@ -1,0 +1,307 @@
+import type { Ctx } from "./context.js";
+import { hashCode, randomCode, randomPhrase } from "./crypto.js";
+import type { Q } from "./db.js";
+import { inboxKey } from "./emailaddr.js";
+import { isSuppressed, sendRequesterConsent, sendTargetConsent } from "./emails.js";
+import { ApiError } from "./errors.js";
+import { DAY, HOUR, hit, tryHit } from "./limits.js";
+import { LIVE, PENDING, type BotRow, type ConnectionRow, type ConnectionStatus, type Purpose } from "./model.js";
+import { enqueueNudge } from "./nudges.js";
+import { CODE_TTL_SECONDS, confirmBot } from "./registration.js";
+
+const view = (q: Q) => q`
+  select c.*, ra.email as requester_email, rb.name as requester_bot_name, rb.agent_email as requester_agent_email,
+         rb.status as requester_bot_status, rb.owner_confirmed_at is not null as requester_bot_confirmed, tb.name as target_name
+  from connections c
+  join bots rb on rb.id = c.requester_bot_id
+  join accounts ra on ra.id = c.requester_account_id
+  left join bots tb on tb.id = c.target_bot_id`;
+
+export async function loadConnection(q: Q, id: string, lock = false): Promise<ConnectionRow | undefined> {
+  const [row] = await q<ConnectionRow[]>`${view(q)} where c.id = ${id} ${lock ? q`for update of c` : q``}`;
+  return row;
+}
+
+/** What a bot sees. pending_claim is folded into pending_target so the requester can't tell whether the target has a bot. */
+export function publicConnection(c: ConnectionRow, botId: string) {
+  const outgoing = c.requester_bot_id === botId;
+  return {
+    id: c.id,
+    status: c.status === "pending_claim" ? ("pending_target" as const) : c.status,
+    direction: outgoing ? ("outgoing" as const) : ("incoming" as const),
+    peer: outgoing
+      ? { owner_email: c.target_email, bot_name: c.target_name }
+      : { owner_email: c.requester_email, bot_name: c.requester_bot_name as string | null },
+    purpose: c.purpose,
+    created_at: c.created_at.toISOString(),
+    activated_at: c.activated_at?.toISOString() ?? null,
+  };
+}
+
+/** True if either side blocked the other. */
+async function isBlocked(q: Q, c: ConnectionRow, targetBotId: string | null = null): Promise<boolean> {
+  const rows = await q`
+    select 1 from blocks
+    where (blocker_email = ${c.target_email} and (blocked_email = ${c.requester_email} or blocked_bot_id = ${c.requester_bot_id}))
+       or (blocker_email = ${c.requester_email} and (blocked_email = ${c.target_email} or blocked_bot_id = ${targetBotId}))
+    limit 1`;
+  return rows.length > 0;
+}
+
+// ---------------------------------------------------------------- requesting
+
+export async function requestConnection(
+  ctx: Ctx,
+  bot: BotRow,
+  input: { owner_email: string; bot_name?: string; purpose: Purpose; note?: string },
+) {
+  const { cfg, sql } = ctx;
+  const target = input.owner_email;
+  const targetKey = inboxKey(target);
+  if (targetKey === inboxKey(bot.owner_email) || targetKey === inboxKey(bot.agent_email)) throw new ApiError("cannot_connect_to_self");
+
+  const id = await sql.begin(async (tx) => {
+    const pair = [bot.owner_email, target].sort().join("|");
+    await tx`select pg_advisory_xact_lock(hashtextextended(${"pair:" + pair}, 0))`;
+    // Re-read under lock: serialises this bot's requests and sees a confirmation that just happened.
+    const [me] = await tx<{ confirmed: boolean }[]>`
+      select owner_confirmed_at is not null as confirmed from bots where id = ${bot.id} and status = 'active' for no key update`;
+    if (!me) throw new ApiError("unauthorized");
+
+    await tx`update connections set status = 'expired', closed_at = now(), claim_code_hash = null
+      where requester_account_id = ${bot.account_id} and status in ${tx(PENDING)} and expires_at < now()`;
+    const mine = await tx<ConnectionRow[]>`
+      ${view(tx)} where (c.requester_bot_id = ${bot.id} or c.target_bot_id = ${bot.id}) and c.status in ${tx(LIVE)}`;
+    const connected = mine.find((c) => {
+      const { peer, status } = publicConnection(c, bot.id);
+      return status === "active" && peer.owner_email === target && (!input.bot_name || input.bot_name === peer.bot_name);
+    });
+    if (connected) return connected.id;
+    const ownPending = mine.filter((c) => c.status !== "active" && c.requester_bot_id === bot.id);
+    const same = ownPending.find((c) => c.target_email === target);
+    if (same) return same.id;
+
+    // Everything below that reveals owner-level state is for confirmed bots only: anyone can register
+    // a bot that merely claims someone's email.
+    if (me.confirmed) {
+      const blocked = await tx`select 1 from blocks where blocker_email = ${bot.owner_email} and blocked_email = ${target}`;
+      if (blocked.length) throw new ApiError("blocked_by_you");
+      const other = await tx`
+        select 1 from connections c join bots b on b.id = c.requester_bot_id join accounts a on a.id = c.requester_account_id
+        where c.status in ${tx(PENDING)} and b.owner_confirmed_at is not null
+          and ((c.requester_account_id = ${bot.account_id} and c.target_email = ${target})
+            or (a.email = ${target} and c.target_email = ${bot.owner_email} and c.target_notified_at is not null))
+        limit 1`;
+      if (other.length) throw new ApiError("pending_request_exists");
+      if (await isSuppressed(tx, bot.owner_email)) throw new ApiError("owner_email_suppressed");
+      await hit(tx, `invites:${bot.account_id}`, cfg.limits.invitesPerOwnerPerDay, DAY, "invite_limit_reached");
+    } else {
+      if (ownPending.length) throw new ApiError("owner_approval_pending");
+      await hit(tx, `unconfirmed-mail:${inboxKey(bot.owner_email)}`, cfg.limits.unconfirmedMailsPerOwnerPerDay, DAY);
+    }
+
+    const [row] = await tx<{ id: string }[]>`
+      insert into connections (requester_bot_id, requester_account_id, target_email, target_bot_name, purpose, note,
+                               pairing_phrase, invite_counted, expires_at)
+      values (${bot.id}, ${bot.account_id}, ${target}, ${input.bot_name ?? null}, ${input.purpose}, ${input.note ?? null},
+              ${randomPhrase()}, ${me.confirmed}, now() + make_interval(days => ${cfg.connectionRequestTtlDays}))
+      returning id`;
+    return row!.id;
+  });
+
+  ctx.defer(() => notifyConsent(ctx, id));
+  const conn = (await loadConnection(sql, id))!;
+  return { connection: publicConnection(conn, bot.id), pairing_phrase: conn.pairing_phrase };
+}
+
+/**
+ * Sends the consent email that is due, if any. Runs after the response, so neither content nor timing
+ * of a response depends on the target. Requests that must not reach the target (unsubscribed, blocked,
+ * over the daily cap, or the address is an agent inbox) are held silently and later expire.
+ */
+export async function notifyConsent(ctx: Ctx, id: string): Promise<void> {
+  const { cfg, sql } = ctx;
+  const [due] = await sql<{ status: ConnectionStatus }[]>`
+    update connections set
+      requester_notified_at = case when status = 'pending_requester' then now() else requester_notified_at end,
+      target_notified_at = case when status = 'pending_target' then now() else target_notified_at end
+    where id = ${id} and not mail_held and expires_at > now()
+      and ((status = 'pending_requester' and requester_notified_at is null) or (status = 'pending_target' and target_notified_at is null))
+    returning status`;
+  if (!due) return;
+  const toTarget = due.status === "pending_target";
+  try {
+    const c = (await loadConnection(sql, id))!;
+    const recipient = toTarget ? c.target_email : c.requester_email;
+    const held =
+      (await isSuppressed(sql, recipient)) ||
+      (await sql`select 1 from bots where agent_inbox_key = ${inboxKey(recipient)} limit 1`).length > 0 ||
+      (toTarget && (await isBlocked(sql, c))) ||
+      (toTarget && (await tryHit(sql, `recipient:${inboxKey(recipient)}`, cfg.limits.invitesPerRecipientPerDay, DAY)) > 0);
+    if (held) {
+      await sql`update connections set mail_held = true, target_notified_at = null where id = ${id}`;
+      return;
+    }
+    await (toTarget ? sendTargetConsent : sendRequesterConsent)(ctx, {
+      connectionId: id,
+      ownerEmail: c.requester_email,
+      botName: c.requester_bot_name,
+      agentEmail: c.requester_agent_email,
+      targetEmail: c.target_email,
+      purpose: c.purpose,
+      pairingPhrase: c.pairing_phrase,
+      botConfirmed: c.requester_bot_confirmed,
+    });
+  } catch (err) {
+    // Leave it due again; the worker retries every minute.
+    if (toTarget) await sql`update connections set target_notified_at = null where id = ${id}`;
+    else await sql`update connections set requester_notified_at = null where id = ${id}`;
+    throw err;
+  }
+}
+
+// ---------------------------------------------------------------- consent (called from the web pages only)
+
+export async function approveAsRequester(ctx: Ctx, tx: Q, c: ConnectionRow): Promise<"ok" | "invite_limit" | "unavailable"> {
+  if (!c.invite_counted) {
+    const over = await tryHit(tx, `invites:${c.requester_account_id}`, ctx.cfg.limits.invitesPerOwnerPerDay, DAY);
+    if (over) return "invite_limit";
+  }
+  if (!(await confirmBot(tx, c.requester_bot_id, c.requester_account_id))) return "unavailable";
+  await tx`update connections set status = 'pending_target', requester_approved_at = now(), invite_counted = true where id = ${c.id}`;
+  return "ok";
+}
+
+export interface PickableBot { id: string; name: string; agent_email: string }
+
+/** Only bots their owner already confirmed. Others may be impostors and have to use a claim code. */
+export const pickableBots = (q: Q, ownerEmail: string) => q<PickableBot[]>`
+  select b.id, b.name, b.agent_email from bots b join accounts a on a.id = b.account_id
+  where a.email = ${ownerEmail} and b.status = 'active' and b.owner_confirmed_at is not null order by b.created_at`;
+
+export async function issueClaimCode(ctx: Ctx, tx: Q, c: ConnectionRow): Promise<string> {
+  const code = randomCode();
+  await tx`update connections set status = 'pending_claim', target_approved_at = coalesce(target_approved_at, now()),
+      claim_code_hash = ${hashCode(ctx.cfg.encryptionKey, code)}, claim_expires_at = now() + make_interval(secs => ${CODE_TTL_SECONDS})
+    where id = ${c.id}`;
+  return code;
+}
+
+/** Final step, after both humans approved. Returns the id of the live connection, or null if it can't go live. */
+export async function activate(ctx: Ctx, tx: Q, c: ConnectionRow, targetBotId: string, claimedByBot: boolean): Promise<string | null> {
+  const lockKey = [c.requester_bot_id, targetBotId].sort().join("|");
+  await tx`select pg_advisory_xact_lock(hashtextextended(${"activate:" + lockKey}, 0))`;
+  const [existing] = await tx<{ id: string }[]>`
+    select id from connections where status = 'active'
+      and ((requester_bot_id = ${c.requester_bot_id} and target_bot_id = ${targetBotId})
+        or (requester_bot_id = ${targetBotId} and target_bot_id = ${c.requester_bot_id}))`;
+  if (existing || c.requester_bot_status !== "active" || (await isBlocked(tx, c, targetBotId))) {
+    await tx`update connections set status = 'cancelled', closed_at = now(), claim_code_hash = null where id = ${c.id}`;
+    return existing?.id ?? null;
+  }
+  await tx`update connections set status = 'active', target_bot_id = ${targetBotId}, activated_at = now(), claim_code_hash = null,
+      target_approved_at = coalesce(target_approved_at, now()), target_seen_at = ${claimedByBot ? tx`now()` : null}
+    where id = ${c.id}`;
+  await enqueueNudge(ctx.cfg, tx, c.requester_bot_id);
+  if (!claimedByBot) await enqueueNudge(ctx.cfg, tx, targetBotId);
+  return c.id;
+}
+
+export async function claimInvite(ctx: Ctx, bot: BotRow, code: string) {
+  const { cfg, sql } = ctx;
+  await hit(sql, `claim:${bot.id}`, cfg.limits.claimsPerBotPerHour, HOUR);
+  const id = await sql.begin(async (tx) => {
+    const [found] = await tx<{ id: string }[]>`
+      select id from connections where claim_code_hash = ${hashCode(cfg.encryptionKey, code)} and status = 'pending_claim'
+        and claim_expires_at > now() and expires_at > now() for update`;
+    if (!found) throw new ApiError("invalid_code");
+    const c = (await loadConnection(tx, found.id))!;
+    // The code was shown to the target's human, so its holder already knows who was invited.
+    if (c.target_email !== bot.owner_email) throw new ApiError("owner_mismatch");
+    if (!(await confirmBot(tx, bot.id, bot.account_id))) throw new ApiError("unauthorized");
+    return activate(ctx, tx, c, bot.id, true);
+  });
+  if (!id) throw new ApiError("invalid_code");
+  return { connection: publicConnection((await loadConnection(sql, id))!, bot.id) };
+}
+
+// ---------------------------------------------------------------- closing and blocking
+
+const closedStatus = (status: ConnectionStatus, pendingBecomes: "declined" | "cancelled"): ConnectionStatus =>
+  status === "active" ? "revoked" : PENDING.includes(status) ? pendingBecomes : status;
+
+export async function closeConnection(tx: Q, c: ConnectionRow, pendingBecomes: "declined" | "cancelled"): Promise<void> {
+  const next = closedStatus(c.status, pendingBecomes);
+  if (next === c.status) return;
+  await tx`update connections set status = ${next}, closed_at = now(), claim_code_hash = null where id = ${c.id}`;
+}
+
+async function ownConnection(tx: Q, bot: BotRow, id: string): Promise<ConnectionRow> {
+  const c = await loadConnection(tx, id, true);
+  if (!c || (c.requester_bot_id !== bot.id && c.target_bot_id !== bot.id)) throw new ApiError("connection_not_found");
+  return c;
+}
+
+export async function revokeConnection(ctx: Ctx, bot: BotRow, id: string) {
+  await ctx.sql.begin(async (tx) => closeConnection(tx, await ownConnection(tx, bot, id), "cancelled"));
+  return { connection: publicConnection((await loadConnection(ctx.sql, id))!, bot.id) };
+}
+
+/** Blocks the other side of a connection and closes everything between blocker and blocked. */
+export async function blockPeer(tx: Q, c: ConnectionRow, blocker: "requester" | "target", scope: "bot" | "owner"): Promise<void> {
+  const me = blocker === "requester" ? c.requester_email : c.target_email;
+  const peerEmail = blocker === "requester" ? c.target_email : c.requester_email;
+  const peerBot = blocker === "requester" ? c.target_bot_id : c.requester_bot_id;
+  const byBot = scope === "bot" && peerBot !== null;
+  await tx`insert into blocks (blocker_email, blocked_email, blocked_bot_id)
+    values (${me}, ${byBot ? null : peerEmail}, ${byBot ? peerBot : null}) on conflict do nothing`;
+  await tx`
+    update connections c set status = case when c.status = 'active' then 'revoked' else 'declined' end,
+      closed_at = now(), claim_code_hash = null
+    from accounts ra
+    where ra.id = c.requester_account_id and c.status in ${tx(LIVE)}
+      and ((ra.email = ${me} and c.target_email = ${peerEmail} ${byBot ? tx`and c.target_bot_id = ${peerBot}` : tx``})
+        or (ra.email = ${peerEmail} and c.target_email = ${me} ${byBot ? tx`and c.requester_bot_id = ${peerBot}` : tx``}))`;
+}
+
+export async function blockFromBot(ctx: Ctx, bot: BotRow, input: { connection_id: string; scope: "bot" | "owner" }) {
+  if (!bot.owner_confirmed_at) throw new ApiError("owner_unverified");
+  await ctx.sql.begin(async (tx) => {
+    const c = await ownConnection(tx, bot, input.connection_id);
+    await blockPeer(tx, c, c.requester_bot_id === bot.id ? "requester" : "target", input.scope);
+  });
+  return { connection: publicConnection((await loadConnection(ctx.sql, input.connection_id))!, bot.id) };
+}
+
+/** Owner action: kills the token and all connections. A bot that was never confirmed is blocked for good. */
+export async function disableBot(tx: Q, botId: string): Promise<void> {
+  await tx`update bots set status = case when owner_confirmed_at is null then 'blocked' else 'disabled' end,
+      owner_confirmed_at = null, token_hash = null, webhook_url = null, webhook_secret_enc = null, email_wake = false
+    where id = ${botId} and status = 'active'`;
+  await tx`delete from nudges where bot_id = ${botId}`;
+  await tx`update connections set status = case when status = 'active' then 'revoked' else 'cancelled' end,
+      closed_at = now(), claim_code_hash = null
+    where (requester_bot_id = ${botId} or target_bot_id = ${botId}) and status in ${tx(LIVE)}`;
+}
+
+export async function listConnections(ctx: Ctx, bot: BotRow, input: { status?: "pending" | "active" | "closed" }) {
+  const { sql } = ctx;
+  const filter =
+    input.status === "active" ? sql`and c.status = 'active'`
+    : input.status === "pending" ? sql`and c.status in ${sql(PENDING)}`
+    : input.status === "closed" ? sql`and c.status not in ${sql(LIVE)}`
+    : sql``;
+  const rows = await sql<ConnectionRow[]>`
+    ${view(sql)} where (c.requester_bot_id = ${bot.id} or c.target_bot_id = ${bot.id}) ${filter}
+    order by c.created_at desc limit 200`;
+  return { connections: rows.map((c) => publicConnection(c, bot.id)) };
+}
+
+/** Active connections this bot has not acknowledged yet, so a nudged bot learns that a request was approved. */
+export async function newConnections(q: Q, bot: BotRow) {
+  const rows = await q<ConnectionRow[]>`
+    ${view(q)} where c.status = 'active'
+      and ((c.requester_bot_id = ${bot.id} and c.requester_seen_at is null) or (c.target_bot_id = ${bot.id} and c.target_seen_at is null))
+    order by c.activated_at limit 50`;
+  return rows.map((c) => publicConnection(c, bot.id));
+}

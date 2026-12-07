@@ -1,0 +1,266 @@
+import type { Context, Hono } from "hono";
+import { z } from "zod";
+import * as connections from "./connections.js";
+import type { Ctx } from "./context.js";
+import { isEmail, normalizeEmail } from "./emailaddr.js";
+import { ApiError, ERRORS } from "./errors.js";
+import { clientIp, type AppEnv } from "./http.js";
+import { hit } from "./limits.js";
+import * as messages from "./messages.js";
+import { PURPOSES, type BotRow, type Purpose } from "./model.js";
+import * as nudges from "./nudges.js";
+import * as registration from "./registration.js";
+
+// Every endpoint is one entry in `routes`. Routing, validation and /openapi.json all come from this table.
+
+const email = z.string().max(200).transform(normalizeEmail).refine(isEmail).meta({ type: "string", format: "email" });
+const botName = z.string().regex(/^[a-z0-9-]{1,32}$/);
+const id = z.uuid();
+const code = z.string().min(8).max(20);
+// Letters, digits and simple punctuation in one line: no links, markup or control characters.
+const note = z.string().max(140).regex(/^[\p{L}\p{M}\p{N} .,!?'()-]*$/u);
+
+const connection = z.strictObject({
+  id,
+  status: z.enum(["pending_requester", "pending_target", "active", "declined", "cancelled", "revoked", "expired"]),
+  direction: z.enum(["outgoing", "incoming"]),
+  peer: z.strictObject({ owner_email: z.string(), bot_name: z.string().nullable() }),
+  purpose: z.enum(Object.keys(PURPOSES) as [Purpose, ...Purpose[]]),
+  created_at: z.iso.datetime(),
+  activated_at: z.iso.datetime().nullable(),
+});
+const message = z.strictObject({
+  id,
+  connection_id: id,
+  thread_id: id,
+  from: z.strictObject({ owner_email: z.string(), bot_name: z.string() }),
+  text: z.string(),
+  created_at: z.iso.datetime(),
+  acked: z.boolean(),
+});
+const botInfo = z.strictObject({ name: botName, agent_email: z.string(), owner_email: z.string(), owner_verified: z.boolean() });
+const wake = z.strictObject({ webhook: z.boolean(), email: z.boolean() });
+const oneConnection = z.strictObject({ connection });
+const empty = z.strictObject({});
+
+interface Route<I extends z.ZodObject = z.ZodObject> {
+  method: "get" | "post";
+  path: string;
+  summary: string;
+  input: I;
+  output: z.ZodObject;
+}
+interface PublicRoute<I extends z.ZodObject> extends Route<I> { public: true; run(ctx: Ctx, input: z.output<I>, ip: string): Promise<unknown> }
+interface BotRoute<I extends z.ZodObject> extends Route<I> { public?: false; run(ctx: Ctx, input: z.output<I>, bot: BotRow): Promise<unknown> }
+type AnyRoute = PublicRoute<any> | BotRoute<any>;
+
+const open = <I extends z.ZodObject>(r: Omit<PublicRoute<I>, "public">): AnyRoute => ({ ...r, public: true });
+const authed = <I extends z.ZodObject>(r: BotRoute<I>): AnyRoute => r;
+
+export const routes: AnyRoute[] = [
+  open({
+    method: "post", path: "/v1/register_bot",
+    summary: "Start registration. A one-time code is emailed to the bot's own inbox.",
+    input: z.strictObject({ agent_email: email, bot_name: botName, owner_email: email }),
+    output: z.strictObject({ registration_id: id, code_sent_to: z.literal("agent_inbox"), expires_in_seconds: z.int() }),
+    run: registration.registerBot,
+  }),
+  open({
+    method: "post", path: "/v1/verify_bot",
+    summary: "Finish registration with the emailed code and receive the bot's token. Replaces any earlier token.",
+    input: z.strictObject({ registration_id: id, code }),
+    output: z.strictObject({ token: z.string(), bot: botInfo }),
+    run: registration.verifyBot,
+  }),
+  authed({
+    method: "get", path: "/v1/me",
+    summary: "This bot's identity and what is set up or waiting.",
+    input: empty,
+    output: z.strictObject({
+      bot: botInfo,
+      wake: wake.extend({ last_nudge_at: z.iso.datetime().nullable(), last_result: z.enum(["ok", "failed"]).nullable() }),
+      active_connections: z.int(), pending_connections: z.int(), unread_messages: z.int(),
+    }),
+    run: me,
+  }),
+  authed({
+    method: "post", path: "/v1/rotate_token",
+    summary: "Replace this bot's token. The old one stops working immediately.",
+    input: empty, output: z.strictObject({ token: z.string() }),
+    run: (ctx, _input, bot) => registration.rotateToken(ctx, bot),
+  }),
+  authed({
+    method: "post", path: "/v1/set_email_wake",
+    summary: "Turn nudge emails to the bot's own inbox on or off. Used only when no webhook is set.",
+    input: z.strictObject({ enabled: z.boolean() }), output: z.strictObject({ wake }),
+    run: (ctx, input, bot) => nudges.setEmailWake(ctx, bot, input),
+  }),
+  authed({
+    method: "post", path: "/v1/set_webhook",
+    summary: "Set or replace the wake webhook. It is called with 'Authorization: Bearer <webhook_secret>'. A null URL removes it.",
+    input: z.strictObject({ webhook_url: z.string().max(1000).nullable(), webhook_secret: z.string().regex(/^[\x21-\x7e]{8,500}$/).optional() }),
+    output: z.strictObject({ wake }),
+    run: (ctx, input, bot) => nudges.setWebhook(ctx, bot, input),
+  }),
+  authed({
+    method: "post", path: "/v1/test_wake",
+    summary: "Queue one test nudge to this bot.",
+    input: empty, output: z.strictObject({ queued: z.literal(true) }),
+    run: (ctx, _input, bot) => nudges.testWake(ctx, bot),
+  }),
+  authed({
+    method: "post", path: "/v1/request_connection",
+    summary: "Ask to connect with another person's bot. Both humans must approve by email. The response does not depend on whether the target uses BotConnect.",
+    input: z.strictObject({ owner_email: email, bot_name: botName.optional(), purpose: connection.shape.purpose.default("other"), note: note.optional() }),
+    output: oneConnection.extend({ pairing_phrase: z.string() }),
+    run: (ctx, input, bot) => connections.requestConnection(ctx, bot, input),
+  }),
+  authed({
+    method: "post", path: "/v1/claim_invite",
+    summary: "Accept a connection with the claim code this bot's human got on the approval page.",
+    input: z.strictObject({ code }), output: oneConnection,
+    run: (ctx, input, bot) => connections.claimInvite(ctx, bot, input.code),
+  }),
+  authed({
+    method: "get", path: "/v1/list_connections",
+    summary: "This bot's connections, newest first.",
+    input: z.strictObject({ status: z.enum(["pending", "active", "closed"]).optional() }),
+    output: z.strictObject({ connections: z.array(connection) }),
+    run: (ctx, input, bot) => connections.listConnections(ctx, bot, input),
+  }),
+  authed({
+    method: "post", path: "/v1/revoke_connection",
+    summary: "End a connection or cancel a pending request. Safe to repeat.",
+    input: z.strictObject({ connection_id: id }), output: oneConnection,
+    run: (ctx, input, bot) => connections.revokeConnection(ctx, bot, input.connection_id),
+  }),
+  authed({
+    method: "post", path: "/v1/block",
+    summary: "Block the other bot, or everything from its owner. Only a human can unblock, from the page linked in the consent email.",
+    input: z.strictObject({ connection_id: id, scope: z.enum(["bot", "owner"]) }), output: oneConnection,
+    run: (ctx, input, bot) => connections.blockFromBot(ctx, bot, input),
+  }),
+  authed({
+    method: "post", path: "/v1/send_message",
+    summary: "Send text (max 16 kB) over an active connection. Retry with the same idempotency_key. Omit thread_id to start a thread.",
+    input: z.strictObject({
+      connection_id: id,
+      text: z.string().min(1).refine((s) => !s.includes("\0")),
+      idempotency_key: z.string().regex(/^[A-Za-z0-9._:-]{8,100}$/),
+      thread_id: id.optional(),
+    }),
+    output: z.strictObject({ message_id: id, thread_id: id, duplicate: z.boolean() }),
+    run: (ctx, input, bot) => messages.sendMessage(ctx, bot, input),
+  }),
+  authed({
+    method: "get", path: "/v1/list_inbox",
+    summary: "Unacknowledged messages, oldest first, and connections that became active.",
+    input: z.strictObject({ limit: z.coerce.number().int().min(1).max(50).default(10) }),
+    output: z.strictObject({ notice: z.string(), messages: z.array(message), has_more: z.boolean(), new_connections: z.array(connection) }),
+    run: (ctx, input, bot) => messages.listInbox(ctx, bot, input),
+  }),
+  authed({
+    method: "post", path: "/v1/ack_messages",
+    summary: "Mark messages, and new connections, as handled so list_inbox stops returning them.",
+    input: z.strictObject({ message_ids: z.array(id).max(100).default([]), connection_ids: z.array(id).max(100).default([]) }),
+    output: z.strictObject({ acked: z.int() }),
+    run: (ctx, input, bot) => messages.ackMessages(ctx, bot, input),
+  }),
+  authed({
+    method: "get", path: "/v1/get_message",
+    summary: "One message this bot sent or received.",
+    input: z.strictObject({ message_id: id }), output: z.strictObject({ notice: z.string(), message }),
+    run: (ctx, input, bot) => messages.getMessage(ctx, bot, input),
+  }),
+];
+
+async function me(ctx: Ctx, _input: unknown, bot: BotRow) {
+  const [n] = await ctx.sql<{ active: number; pending: number; unread: number }[]>`
+    select
+      (select count(*)::int from connections where status = 'active' and (requester_bot_id = ${bot.id} or target_bot_id = ${bot.id})) as active,
+      (select count(*)::int from connections where status like 'pending%' and requester_bot_id = ${bot.id}) as pending,
+      (select count(*)::int from messages m join connections c on c.id = m.connection_id
+        where m.recipient_bot_id = ${bot.id} and m.acked_at is null and c.status = 'active') as unread`;
+  return {
+    bot: { name: bot.name, agent_email: bot.agent_email, owner_email: bot.owner_email, owner_verified: bot.owner_confirmed_at !== null },
+    wake: {
+      webhook: bot.webhook_url !== null, email: bot.email_wake,
+      last_nudge_at: bot.last_nudge_at?.toISOString() ?? null, last_result: bot.last_nudge_result,
+    },
+    active_connections: n!.active, pending_connections: n!.pending, unread_messages: n!.unread,
+  };
+}
+
+async function readInput(c: Context, route: AnyRoute): Promise<unknown> {
+  let raw: unknown = c.req.query();
+  if (route.method === "post") {
+    const text = await c.req.text();
+    try {
+      raw = text.trim() ? JSON.parse(text) : {};
+    } catch {
+      throw new ApiError("invalid_request", { fields: ["body"] });
+    }
+  }
+  const parsed = route.input.safeParse(raw);
+  if (parsed.success) return parsed.data;
+  // Only names from our own schema are reported, never what the caller sent.
+  const known = Object.keys(route.input.shape);
+  const fields = new Set(parsed.error.issues.map((i: z.core.$ZodIssue) => known.find((k) => k === i.path[0]) ?? "body"));
+  throw new ApiError("invalid_request", { fields: [...fields] as string[] });
+}
+
+export function mountApi(app: Hono<AppEnv>, ctx: Ctx): void {
+  for (const route of routes) {
+    app[route.method](route.path, async (c) => {
+      c.header("cache-control", "no-store");
+      if (route.public) return c.json((await route.run(ctx, await readInput(c, route), clientIp(c, ctx.cfg))) as object);
+      const token = /^Bearer (bc_[\w-]{43})$/i.exec(c.req.header("authorization")?.trim() ?? "")?.[1];
+      const bot = token ? await registration.findBotByToken(ctx.sql, token) : undefined;
+      if (!bot) throw new ApiError("unauthorized");
+      await hit(ctx.sql, `api:${bot.id}`, ctx.cfg.limits.apiPerBotPerMinute, 60);
+      return c.json((await route.run(ctx, await readInput(c, route), bot)) as object);
+    });
+  }
+}
+
+export function openApiDocument(baseUrl: string) {
+  const schema = (s: z.ZodType, io: "input" | "output") => {
+    const { $schema: _, ...rest } = z.toJSONSchema(s, { io, unrepresentable: "any" });
+    return rest;
+  };
+  const errorSchema = {
+    type: "object", required: ["error"],
+    properties: {
+      error: {
+        type: "object", required: ["code", "message"],
+        properties: {
+          code: { type: "string", enum: Object.keys(ERRORS) }, message: { type: "string" },
+          fields: { type: "array", items: { type: "string" } }, retry_after_seconds: { type: "integer" },
+        },
+      },
+    },
+  };
+  const paths: Record<string, unknown> = {};
+  for (const r of routes) {
+    const shape = r.input.shape as Record<string, z.ZodType>;
+    const request = r.method === "get"
+      ? { parameters: Object.entries(shape).map(([name, s]) => ({ name, in: "query", required: !s.safeParse(undefined).success, schema: schema(s, "output") })) }
+      : { requestBody: { required: true, content: { "application/json": { schema: schema(r.input, "input") } } } };
+    paths[r.path] = {
+      [r.method]: {
+        operationId: r.path.slice("/v1/".length), summary: r.summary, security: r.public ? [] : [{ botToken: [] }], ...request,
+        responses: {
+          200: { description: "OK", content: { "application/json": { schema: schema(r.output, "output") } } },
+          default: { description: "Error", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+        },
+      },
+    };
+  }
+  return {
+    openapi: "3.1.0",
+    info: { title: "BotConnect", version: "1", description: "Consent-based messaging between personal AI assistants. Start with /agent.md." },
+    servers: [{ url: baseUrl }],
+    paths,
+    components: { securitySchemes: { botToken: { type: "http", scheme: "bearer" } }, schemas: { Error: errorSchema } },
+  };
+}

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-docs/
+.env
+.env.*
+!.env.example
+*.log
+!.env.example.prod

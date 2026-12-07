@@ -1,0 +1,35 @@
+import type { Config } from "./config.js";
+import type { Sql } from "./db.js";
+import type { Mailer } from "./mailer.js";
+import type { WebhookSender } from "./webhook.js";
+
+/** Shared dependencies, plus a tracker for work that runs after the response is sent. */
+export class Ctx {
+  private readonly running = new Set<Promise<void>>();
+
+  constructor(
+    readonly cfg: Config,
+    readonly sql: Sql,
+    readonly mailer: Mailer,
+    readonly webhooks: WebhookSender,
+  ) {}
+
+  defer(work: () => Promise<void>): void {
+    const p = work()
+      .catch((err) => logError("background", err))
+      .finally(() => this.running.delete(p));
+    this.running.add(p);
+  }
+
+  async flush(): Promise<void> {
+    while (this.running.size) await Promise.all(this.running);
+  }
+}
+
+/** Logs the error type and location only. Database errors can carry row data, so the full error is never logged. */
+export function logError(where: string, err: unknown): void {
+  const e = err as { name?: string; code?: string; message?: string; stack?: string };
+  const isDb = e?.name === "PostgresError";
+  const at = e?.stack?.split("\n").filter((l) => l.trim().startsWith("at ")).slice(0, 4).map((l) => l.trim()).join(" | ");
+  console.error(JSON.stringify({ level: "error", where, name: e?.name, code: e?.code, message: isDb ? undefined : e?.message, at }));
+}
