@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { cleanup, retryConsentEmails } from "../src/worker.js";
 import { BASE, DAVID, DAVID_BOT, RENE, RENE_BOT, sql, world } from "./harness.js";
 
@@ -43,7 +43,7 @@ test("both humans approve by POST; GET never approves; claim code connects a tar
   expect((await w.api("list_inbox", { token: david })).body.new_connections).toHaveLength(0);
 });
 
-test("claim codes expire after 15 minutes and the link issues a new one", async () => {
+test("claim codes last an hour by default (a new bot's registration email can be slow) and the link issues a new one", async () => {
   const w = await world();
   const david = await w.register(DAVID_BOT, DAVID);
   await w.request(david, RENE);
@@ -51,8 +51,11 @@ test("claim codes expire after 15 minutes and the link issues a new one", async 
   const link = w.link(RENE);
   const old = w.claimCode((await w.page(link, { action: "approve", bot: "new" })).text);
   const [row] = await sql`select extract(epoch from claim_expires_at - now())::int as ttl from connections`;
-  expect(row!.ttl).toBeGreaterThan(880);
-  expect(row!.ttl).toBeLessThanOrEqual(900);
+  expect(row!.ttl).toBeGreaterThan(3580);
+  expect(row!.ttl).toBeLessThanOrEqual(3600);
+  expect((await w.page(link)).text).toContain("Waiting for your assistant");
+  const short = await world({}, { CLAIM_CODE_TTL_MINUTES: "20" });
+  expect(short.cfg.claimCodeTtlSeconds).toBe(1200);
   await sql`update connections set claim_expires_at = now() - interval '1 second'`;
   const rene = await w.register(RENE_BOT, RENE);
   expect((await w.api("claim_invite", { token: rene, body: { code: old } })).body.error.code).toBe("invalid_code");
@@ -179,6 +182,20 @@ test("one pending request per pair, in both directions", async () => {
   await w.page(w.link(DAVID), { action: "approve" });
   expect((await w.request(rene, DAVID)).body.error.code).toBe("pending_request_exists");
   expect((await w.request(david, DAVID)).body.error.code).toBe("cannot_connect_to_self");
+  expect((await w.request(david, DAVID_BOT)).body.error.code).toBe("cannot_connect_to_self");
+  expect((await w.request(david, "david+bot@agents.example")).body.error.code).toBe("cannot_connect_to_self");
+});
+
+test("an alias of the owner's mailbox is a separate person: one human can test both sides", async () => {
+  const w = await world();
+  const alias = "david+second@example.com";
+  const first = await w.register(DAVID_BOT, DAVID);
+  const second = await w.register("second@agents.example", alias, "second");
+  const id = (await w.request(second, DAVID)).body.connection.id;
+  await w.page(w.link(alias), { action: "approve" });
+  const approved = await w.page(w.link(DAVID), { action: "approve", bot: "new" });
+  expect((await w.api("claim_invite", { token: first, body: { code: w.claimCode(approved.text) } })).body.connection).toMatchObject({ id, status: "active" });
+  expect((await w.send(second, id, "hello")).status).toBe(200);
 });
 
 test("invite limits: per verified owner per day, and tighter for unconfirmed bots", async () => {
@@ -255,6 +272,40 @@ test("owner-level block and disabling a bot work from the email link", async () 
   // The owner can set the bot up again, but has to confirm it again.
   const again = await w.register(DAVID_BOT, DAVID);
   expect((await w.api("me", { token: again })).body.bot.owner_verified).toBe(false);
+});
+
+test("a mail outage does not use up the recipient's daily cap, and every attempt is logged without addresses", async () => {
+  const w = await world({ invitesPerRecipientPerDay: 2 });
+  const david = await w.register(DAVID_BOT, DAVID);
+  const id = (await w.request(david, RENE)).body.connection.id;
+  const lines: string[] = [];
+  const spy = vi.spyOn(console, "log").mockImplementation((l: string) => void lines.push(l));
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  w.fail.mail = true;
+  await w.page(w.link(DAVID), { action: "approve" });
+  for (let i = 0; i < 5; i++) await retryConsentEmails(w.ctx);
+  expect((await sql`select mail_held from connections`)[0]!.mail_held).toBe(false);
+  w.fail.mail = false;
+  await retryConsentEmails(w.ctx);
+  spy.mockRestore();
+  errors.mockRestore();
+  expect(w.mailsTo(RENE)).toHaveLength(1);
+
+  const events = lines.map((l) => JSON.parse(l)).filter((e) => e.event === "consent_mail");
+  expect(events.at(0)).toEqual({ level: "info", event: "consent_mail", connection_id: id, to: "target", outcome: "failed" });
+  expect(events.at(-1)).toMatchObject({ to: "target", outcome: "sent" });
+  expect(lines.join("\n")).not.toMatch(/@|\/c\/|\/u\//);
+
+  // The cap itself still holds: the third invitation that day is held, and the log says why.
+  const others = [await w.register("b@agents.example", "b@example.net"), await w.register("c@agents.example", "c@example.net")];
+  const held = vi.spyOn(console, "log").mockImplementation((l: string) => void lines.push(l));
+  for (const [i, t] of others.entries()) {
+    await w.request(t, RENE);
+    await w.page(w.link(["b@example.net", "c@example.net"][i]!), { action: "approve" });
+  }
+  held.mockRestore();
+  expect(w.mailsTo(RENE)).toHaveLength(2);
+  expect(JSON.parse(lines.at(-1)!)).toMatchObject({ event: "consent_mail", outcome: "held_recipient_limit" });
 });
 
 test("failed consent emails are retried; stale requests expire", async () => {

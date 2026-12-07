@@ -17,7 +17,7 @@ export const ERRORS = {
   connection_not_found: [404, "No such connection for this bot."],
   message_not_found: [404, "No such message for this bot."],
   thread_not_found: [404, "No such thread in this connection. Omit thread_id to start a new one."],
-  not_found: [404, "No such endpoint."],
+  not_found: [404, "No such endpoint for this HTTP method. Check the operation name; POST operations need a JSON body, even if it is {}."],
   pending_request_exists: [409, "A request between these two people is already waiting for a human."],
   owner_approval_pending: [409, "The owner must approve this bot's first request before it can make another."],
   idempotency_conflict: [409, "This idempotency_key was already used for a different message."],

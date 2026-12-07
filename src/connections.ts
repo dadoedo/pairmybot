@@ -1,13 +1,13 @@
-import type { Ctx } from "./context.js";
+import { logEvent, type Ctx } from "./context.js";
 import { hashCode, randomCode, randomPhrase } from "./crypto.js";
 import type { Q } from "./db.js";
 import { inboxKey } from "./emailaddr.js";
 import { isSuppressed, sendRequesterConsent, sendTargetConsent } from "./emails.js";
 import { ApiError } from "./errors.js";
-import { DAY, HOUR, hit, tryHit } from "./limits.js";
+import { DAY, HOUR, hit, tryHit, unhit } from "./limits.js";
 import { LIVE, PENDING, type BotRow, type ConnectionRow, type ConnectionStatus, type Purpose } from "./model.js";
 import { enqueueNudge } from "./nudges.js";
-import { CODE_TTL_SECONDS, confirmBot } from "./registration.js";
+import { confirmBot } from "./registration.js";
 
 const view = (q: Q) => q`
   select c.*, ra.email as requester_email, rb.name as requester_bot_name, rb.agent_email as requester_agent_email,
@@ -57,8 +57,8 @@ export async function requestConnection(
 ) {
   const { cfg, sql } = ctx;
   const target = input.owner_email;
-  const targetKey = inboxKey(target);
-  if (targetKey === inboxKey(bot.owner_email) || targetKey === inboxKey(bot.agent_email)) throw new ApiError("cannot_connect_to_self");
+  // The owner's exact address only: an alias of the same mailbox is a separate account with its own consent.
+  if (target === bot.owner_email || inboxKey(target) === inboxKey(bot.agent_email)) throw new ApiError("cannot_connect_to_self");
 
   const id = await sql.begin(async (tx) => {
     const pair = [bot.owner_email, target].sort().join("|");
@@ -130,18 +130,25 @@ export async function notifyConsent(ctx: Ctx, id: string): Promise<void> {
     returning status`;
   if (!due) return;
   const toTarget = due.status === "pending_target";
+  // Addresses, links and codes never go in the log: only which connection, which side and what happened.
+  const log = (outcome: string) => logEvent("consent_mail", { connection_id: id, to: toTarget ? "target" : "requester", outcome });
+  const capKey = (recipient: string) => `recipient:${inboxKey(recipient)}`;
+  let counted: string | undefined;
   try {
     const c = (await loadConnection(sql, id))!;
     const recipient = toTarget ? c.target_email : c.requester_email;
     const held =
-      (await isSuppressed(sql, recipient)) ||
-      (await sql`select 1 from bots where agent_inbox_key = ${inboxKey(recipient)} limit 1`).length > 0 ||
-      (toTarget && (await isBlocked(sql, c))) ||
-      (toTarget && (await tryHit(sql, `recipient:${inboxKey(recipient)}`, cfg.limits.invitesPerRecipientPerDay, DAY)) > 0);
+      (await isSuppressed(sql, recipient)) ? "held_unsubscribed"
+      : (await sql`select 1 from bots where agent_inbox_key = ${inboxKey(recipient)} limit 1`).length > 0 ? "held_agent_inbox"
+      : toTarget && (await isBlocked(sql, c)) ? "held_blocked"
+      : toTarget && (await tryHit(sql, capKey(recipient), cfg.limits.invitesPerRecipientPerDay, DAY)) > 0 ? "held_recipient_limit"
+      : null;
     if (held) {
       await sql`update connections set mail_held = true, target_notified_at = null where id = ${id}`;
+      log(held);
       return;
     }
+    if (toTarget) counted = capKey(recipient);
     await (toTarget ? sendTargetConsent : sendRequesterConsent)(ctx, {
       connectionId: id,
       ownerEmail: c.requester_email,
@@ -152,8 +159,12 @@ export async function notifyConsent(ctx: Ctx, id: string): Promise<void> {
       pairingPhrase: c.pairing_phrase,
       botConfirmed: c.requester_bot_confirmed,
     });
+    log("sent");
   } catch (err) {
-    // Leave it due again; the worker retries every minute.
+    log("failed");
+    // Leave it due again; the worker retries every minute. The recipient's daily cap counts emails
+    // that were sent, so a failed attempt gives its slot back.
+    if (counted) await unhit(sql, counted, DAY);
     if (toTarget) await sql`update connections set target_notified_at = null where id = ${id}`;
     else await sql`update connections set requester_notified_at = null where id = ${id}`;
     throw err;
@@ -182,7 +193,7 @@ export const pickableBots = (q: Q, ownerEmail: string) => q<PickableBot[]>`
 export async function issueClaimCode(ctx: Ctx, tx: Q, c: ConnectionRow): Promise<string> {
   const code = randomCode();
   await tx`update connections set status = 'pending_claim', target_approved_at = coalesce(target_approved_at, now()),
-      claim_code_hash = ${hashCode(ctx.cfg.encryptionKey, code)}, claim_expires_at = now() + make_interval(secs => ${CODE_TTL_SECONDS})
+      claim_code_hash = ${hashCode(ctx.cfg.encryptionKey, code)}, claim_expires_at = now() + make_interval(secs => ${ctx.cfg.claimCodeTtlSeconds})
     where id = ${c.id}`;
   return code;
 }

@@ -7,7 +7,6 @@ import { ApiError } from "./errors.js";
 import { HOUR, hit } from "./limits.js";
 import { PENDING, type BotRow } from "./model.js";
 
-export const CODE_TTL_SECONDS = 15 * 60;
 const MAX_CODE_ATTEMPTS = 5;
 
 export const newBotToken = (): string => `bc_${randomToken()}`;
@@ -35,11 +34,14 @@ export async function registerBot(ctx: Ctx, input: { agent_email: string; bot_na
   // Keyed on the mailbox, so plus tags cannot multiply the emails one inbox receives.
   await hit(sql, `register-agent:${inboxKey(input.agent_email)}`, cfg.limits.registerPerAgentPerHour, HOUR);
 
+  // Every registration keeps its own code until it expires: starting another one does not invalidate
+  // a code whose email is still on its way.
+  const ttl = cfg.registrationCodeTtlSeconds;
   const code = randomCode();
   const [reg] = await sql<{ id: string }[]>`
     insert into registrations (agent_email, bot_name, owner_email, code_hash, expires_at)
     values (${input.agent_email}, ${input.bot_name}, ${input.owner_email}, ${hashCode(cfg.encryptionKey, code)},
-            now() + make_interval(secs => ${CODE_TTL_SECONDS}))
+            now() + make_interval(secs => ${ttl}))
     returning id`;
   if (!(await isSuppressed(sql, input.agent_email))) {
     try {
@@ -49,7 +51,7 @@ export async function registerBot(ctx: Ctx, input: { agent_email: string; bot_na
       throw new ApiError("email_unavailable");
     }
   }
-  return { registration_id: reg!.id, code_sent_to: "agent_inbox" as const, expires_in_seconds: CODE_TTL_SECONDS };
+  return { registration_id: reg!.id, code_sent_to: "agent_inbox" as const, expires_in_seconds: ttl };
 }
 
 /**

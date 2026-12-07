@@ -18,6 +18,13 @@ export async function tryHit(q: Q, key: string, limit: number, windowSeconds: nu
   return row!.count <= limit ? 0 : Math.max(1, end - now);
 }
 
+/** Gives back one slot taken by tryHit in the current window, for work that then failed. */
+export async function unhit(q: Q, key: string, windowSeconds: number): Promise<void> {
+  const now = Math.floor(Date.now() / 1000);
+  await q`update rate_counters set count = count - 1
+    where key = ${sha256(key)} and window_start = to_timestamp(${now - (now % windowSeconds)}::float8) and count > 0`;
+}
+
 export async function hit(q: Q, key: string, limit: number, windowSeconds: number, code: ErrorCode = "rate_limited"): Promise<void> {
   const retry = await tryHit(q, key, limit, windowSeconds);
   if (retry) throw new ApiError(code, { retry_after_seconds: retry });

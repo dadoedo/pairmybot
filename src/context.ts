@@ -26,6 +26,11 @@ export class Ctx {
   }
 }
 
+/** One structured info line. Callers pass ids and fixed words only, never addresses, URLs, codes or text. */
+export function logEvent(event: string, fields: Record<string, unknown>): void {
+  console.log(JSON.stringify({ level: "info", event, ...fields }));
+}
+
 /** Logs the error type and location only. Database errors can carry row data, so the full error is never logged. */
 export function logError(where: string, err: unknown): void {
   const e = err as { name?: string; code?: string; message?: string; stack?: string };

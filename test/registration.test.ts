@@ -40,6 +40,32 @@ test("codes are single use, limited to 5 attempts and expire", async () => {
   expect((await w.api("verify_bot", { body: third })).body.error.code).toBe("invalid_code");
 });
 
+test("codes outlive greylisting: an hour by default, and registering again keeps the earlier code valid", async () => {
+  const w = await world();
+  const body = { agent_email: DAVID_BOT, bot_name: "assistant", owner_email: DAVID };
+  const first = await w.api("register_bot", { body });
+  expect(first.body.expires_in_seconds).toBe(3600);
+  const firstMail = w.lastMail(DAVID_BOT).text;
+  expect(firstMail).toContain("valid for 60 minutes");
+  expect(firstMail).toContain(`Registration id: ${first.body.registration_id}`);
+  // The bot gave up waiting and registered again; then the first, delayed email arrives.
+  await w.api("register_bot", { body });
+  await sql`update registrations set created_at = created_at - interval '40 minutes', expires_at = expires_at - interval '40 minutes'`;
+  const code = /code: ([A-Z0-9-]+)/.exec(firstMail)![1]!;
+  expect((await w.api("verify_bot", { body: { registration_id: first.body.registration_id, code } })).status).toBe(200);
+
+  const short = await world({}, { REGISTRATION_CODE_TTL_MINUTES: "15" });
+  expect((await short.api("register_bot", { body: { ...body, agent_email: "other@agents.example" } })).body.expires_in_seconds).toBe(900);
+  expect(short.lastMail("other@agents.example").text).toContain("valid for 15 minutes");
+});
+
+test("a GET on a POST operation says to check the method and body", async () => {
+  const w = await world();
+  const res = await w.app.request("/v1/test_wake");
+  expect(res.status).toBe(404);
+  expect(((await res.json()) as { error: { code: string; message: string } }).error).toMatchObject({ code: "not_found", message: expect.stringContaining("JSON body") });
+});
+
 test("registering again recovers the bot; rotate replaces the token", async () => {
   const w = await world();
   const { david, id } = await w.connected();

@@ -36,6 +36,9 @@ export interface Config {
   agentEmailDomains: string[];
   messageRetentionDays: number;
   connectionRequestTtlDays: number;
+  /** Emails can be greylisted for 15 minutes or more, so codes outlive that comfortably. */
+  registrationCodeTtlSeconds: number;
+  claimCodeTtlSeconds: number;
   webhookNudgeIntervalSeconds: number;
   emailNudgeIntervalSeconds: number;
   nudgeMaxAttempts: number;
@@ -110,6 +113,8 @@ export function loadConfig(env: Env = process.env): Config {
     agentEmailDomains: (env.AGENT_EMAIL_DOMAINS ?? "").split(",").map((d) => d.trim().toLowerCase()).filter(Boolean),
     messageRetentionDays: int("MESSAGE_RETENTION_DAYS", 30),
     connectionRequestTtlDays: int("CONNECTION_REQUEST_TTL_DAYS", 7),
+    registrationCodeTtlSeconds: 60 * int("REGISTRATION_CODE_TTL_MINUTES", 60),
+    claimCodeTtlSeconds: 60 * int("CLAIM_CODE_TTL_MINUTES", 60),
     webhookNudgeIntervalSeconds: int("WEBHOOK_NUDGE_INTERVAL_SECONDS", 30),
     emailNudgeIntervalSeconds: int("EMAIL_NUDGE_INTERVAL_SECONDS", 300),
     nudgeMaxAttempts: int("NUDGE_MAX_ATTEMPTS", 8),

@@ -32,7 +32,7 @@ export async function sendRegistrationCode(ctx: Ctx, to: string, registrationId:
     text: `BotConnect registration code: ${code}
 Registration id: ${registrationId}
 
-The code is valid for 15 minutes. It is meant only for the assistant that started
+The code is valid for ${Math.round(ctx.cfg.registrationCodeTtlSeconds / 60)} minutes. It is meant only for the assistant that started
 this registration. If you did not start it, ignore this email. Never share the code.
 ${footer}`,
     headers,

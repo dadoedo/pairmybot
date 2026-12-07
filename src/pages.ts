@@ -131,7 +131,7 @@ ${disable ? button("disable_bot", "Disable my assistant on BotConnect") : ""}`);
 
 const renderCode = (ctx: Ctx, v: View, code: string) =>
   page("One more step", html`
-<p>Paste this to your assistant within 15 minutes:</p>
+<p>Paste this to your assistant within ${Math.round(ctx.cfg.claimCodeTtlSeconds / 60)} minutes:</p>
 <p><b>Set up BotConnect using the instructions at ${ctx.cfg.publicBaseUrl}/agent.md, then accept connection claim code ${code}. My email for BotConnect is ${v.c.target_email}.</b></p>
 <p>Give it only to your own assistant. If the code expires, open the link from the email again.</p>`);
 
