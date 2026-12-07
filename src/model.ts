@@ -7,6 +7,14 @@ export const PURPOSES = {
 } as const;
 export type Purpose = keyof typeof PURPOSES;
 
+/** Outcome of the latest wake attempt. http_status is null for email, or when the webhook gave no response. */
+export interface WakeResult {
+  channel: "webhook" | "email";
+  ok: boolean;
+  http_status: number | null;
+  at: string;
+}
+
 export interface BotRow {
   id: string;
   account_id: string;
@@ -17,8 +25,7 @@ export interface BotRow {
   owner_confirmed_at: Date | null;
   webhook_url: string | null;
   email_wake: boolean;
-  last_nudge_at: Date | null;
-  last_nudge_result: string | null;
+  last_wake: WakeResult | null;
 }
 
 export type ConnectionStatus =

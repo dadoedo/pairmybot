@@ -1,15 +1,33 @@
+import { createHmac, randomUUID } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns";
 import http from "node:http";
 import https from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 
-export interface WebhookSender {
-  /** Resolves on 2xx, rejects otherwise. */
-  send(url: string, secret: string): Promise<void>;
+export type WebhookAuth = "hmac_sha256" | "bearer";
+
+export interface WebhookRequest {
+  url: string;
+  headers: Record<string, string>;
+  body: string;
 }
 
-/** The whole payload. Never put content here: Grok Bot hands the body to the model. */
-export const NUDGE_BODY = JSON.stringify({ event: "nudge" });
+export interface WebhookSender {
+  /** Resolves with the receiver's HTTP status, whatever it is. Rejects if there was no response. */
+  send(req: WebhookRequest): Promise<number>;
+}
+
+/**
+ * The payload only says "wake up". Never add content: Grok Bot hands the body to the model.
+ * The signature covers exactly the body string that is sent.
+ */
+export function buildNudge(url: string, secret: string, auth: WebhookAuth): WebhookRequest {
+  const body = JSON.stringify({ type: "botconnect.nudge", id: randomUUID(), ts: new Date().toISOString() });
+  const headers: Record<string, string> = auth === "bearer"
+    ? { authorization: `Bearer ${secret}` }
+    : { "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}` };
+  return { url, headers, body };
+}
 
 const privateV4 = new BlockList();
 for (const [net, bits] of [
@@ -55,7 +73,7 @@ const publicLookup: LookupFunction = (hostname, options, callback) => {
 export class HttpWebhookSender implements WebhookSender {
   constructor(private readonly allowInsecure: boolean) {}
 
-  send(url: string, secret: string): Promise<void> {
+  send({ url, headers, body }: WebhookRequest): Promise<number> {
     if (!isAllowedWebhookUrl(url, this.allowInsecure)) return Promise.reject(new Error("webhook URL not allowed"));
     const request = url.startsWith("https:") ? https.request : http.request;
     return new Promise((resolve, reject) => {
@@ -65,23 +83,21 @@ export class HttpWebhookSender implements WebhookSender {
         {
           method: "POST",
           headers: {
-            authorization: `Bearer ${secret}`,
+            ...headers,
             "content-type": "application/json",
-            "content-length": Buffer.byteLength(NUDGE_BODY),
+            "content-length": Buffer.byteLength(body),
             "user-agent": "BotConnect",
           },
           signal: AbortSignal.timeout(10_000),
           ...(this.allowInsecure ? {} : { lookup: publicLookup }),
         },
         (res) => {
-          const status = res.statusCode ?? 0;
+          resolve(res.statusCode ?? 0);
           res.destroy();
-          if (status >= 200 && status < 300) resolve();
-          else reject(new Error(`webhook returned ${status}`));
         },
       );
       req.on("error", reject);
-      req.end(NUDGE_BODY);
+      req.end(body);
     });
   }
 }

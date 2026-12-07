@@ -1,7 +1,8 @@
+import { createHmac } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { expect, test } from "vitest";
-import { HttpWebhookSender, isAllowedWebhookUrl, isPublicAddress } from "../src/webhook.js";
+import { expect, test, vi } from "vitest";
+import { buildNudge, HttpWebhookSender, isAllowedWebhookUrl, isPublicAddress } from "../src/webhook.js";
 import { cleanup } from "../src/worker.js";
 import { DAVID, DAVID_BOT, RENE, RENE_BOT, sql, world } from "./harness.js";
 
@@ -115,6 +116,8 @@ test("free text never reaches emails, webhooks or errors, and is escaped on the 
   expect(await (await w.app.request("/SECRETTEXT")).text()).not.toContain("SECRETTEXT");
 });
 
+const sign = (secret: string, body: string) => `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+
 test("nudges are coalesced, retried with backoff, and dropped after the last attempt", async () => {
   const w = await world({}, { NUDGE_MAX_ATTEMPTS: "3" });
   const { david, rene, id } = await w.connected();
@@ -125,35 +128,69 @@ test("nudges are coalesced, retried with backoff, and dropped after the last att
   for (const t of ["a", "b", "c"]) await w.send(david, id, t);
   expect(await sql`select * from nudges`).toHaveLength(1);
   await w.nudge();
-  expect(w.hooks).toEqual([{ url: HOOK.webhook_url, secret: HOOK.webhook_secret }]);
+  expect(w.hooks).toHaveLength(1);
   expect(await sql`select * from nudges`).toHaveLength(0);
 
   await w.send(david, id, "d"); // within the minimum interval: queued for later
   expect(await w.nudge()).toBe(0);
 
-  w.fail.hook = true;
+  const lastResult = async () => (await w.api("me", { token: rene })).body.wake.last_result;
+  w.fail.hookStatus = 503;
   await due();
   await w.nudge();
   const [failed] = await sql`select attempts, next_attempt_at > now() + interval '20 seconds' as later from nudges`;
   expect(failed).toMatchObject({ attempts: 1, later: true });
-  expect((await w.api("me", { token: rene })).body.wake.last_result).toBe("failed");
-  for (let i = 0; i < 2; i++) { await due(); await w.nudge(); }
-  expect(await sql`select * from nudges`).toHaveLength(0);
+  expect(await lastResult()).toMatchObject({ channel: "webhook", ok: false, http_status: 503 });
 
-  w.fail.hook = false;
-  await w.api("set_webhook", { token: rene, body: { ...HOOK, webhook_secret: "rotated_secret" } });
-  await w.api("test_wake", { token: rene });
+  w.fail.hookStatus = 200; // the retry goes through
   await due();
   await w.nudge();
-  expect(w.hooks.at(-1)!.secret).toBe("rotated_secret");
+  expect(await lastResult()).toMatchObject({ ok: true, http_status: 200 });
+  expect(await sql`select * from nudges`).toHaveLength(0);
+
+  w.fail.hook = true; // no response at all
+  await w.send(david, id, "e");
+  for (let i = 0; i < 3; i++) { await due(); await w.nudge(); }
+  expect(await lastResult()).toMatchObject({ ok: false, http_status: null });
+  expect(await sql`select * from nudges`).toHaveLength(0);
 });
 
-test("real webhook sender: bearer key, fixed body, no redirects", async () => {
-  const seen: { auth?: string; body: string }[] = [];
+test("test_wake delivers at once, returns the receiver's status and logs it without secrets", async () => {
+  const w = await world();
+  const token = await w.register(DAVID_BOT, DAVID);
+  expect((await w.api("test_wake", { token })).body.error.code).toBe("no_wake_configured");
+  expect((await w.api("set_webhook", { token, body: { ...HOOK, webhook_secret: "" } })).body.error.fields).toEqual(["webhook_secret"]);
+  await w.api("set_webhook", { token, body: HOOK });
+
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  expect((await w.api("test_wake", { token })).body).toEqual({ channel: "webhook", delivered: true, http_status: 200 });
+  w.fail.hookStatus = 401;
+  expect((await w.api("test_wake", { token })).body).toEqual({ channel: "webhook", delivered: false, http_status: 401 });
+  w.fail.hook = true;
+  expect((await w.api("test_wake", { token })).body).toEqual({ channel: "webhook", delivered: false, http_status: null });
+  const lines = log.mock.calls.map((c) => String(c[0]));
+  log.mockRestore();
+  expect(lines.map((l) => JSON.parse(l))).toMatchObject([{ event: "wake", status: 200, attempt: "test", bot_id: expect.any(String) }, { status: 401 }, { status: null }]);
+  expect(lines.join()).not.toMatch(/crsr_secret_key|hooks\.example/);
+
+  // Rotating the secret, switching to bearer and back.
+  w.fail.hook = false;
+  await w.api("set_webhook", { token, body: { ...HOOK, webhook_secret: "rotated_secret", webhook_auth: "bearer" } });
+  await w.api("test_wake", { token });
+  expect(w.hooks.at(-1)!.headers).toEqual({ authorization: "Bearer rotated_secret" });
+  await w.api("set_webhook", { token, body: HOOK });
+  await w.api("test_wake", { token });
+  expect(w.hooks.at(-1)!.headers).toEqual({ "x-hub-signature-256": sign(HOOK.webhook_secret, w.hooks.at(-1)!.body) });
+});
+
+test("real webhook sender: signature matches the raw bytes received, bearer option, fixed payload, no redirects", async () => {
+  // Known vector from GitHub's webhook docs, to pin the signature format itself.
+  expect(sign("It's a Secret to Everybody", "Hello, World!")).toBe("sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17");
+  const seen: { headers: http.IncomingHttpHeaders; raw: Buffer }[] = [];
   const server = http.createServer((req, res) => {
-    let body = "";
-    req.on("data", (d) => (body += d)).on("end", () => {
-      seen.push({ auth: req.headers.authorization, body });
+    const chunks: Buffer[] = [];
+    req.on("data", (d) => chunks.push(d)).on("end", () => {
+      seen.push({ headers: req.headers, raw: Buffer.concat(chunks) });
       if (req.url === "/redirect") res.writeHead(302, { location: "/ok" });
       res.end();
     });
@@ -161,13 +198,22 @@ test("real webhook sender: bearer key, fixed body, no redirects", async () => {
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const sender = new HttpWebhookSender(true);
-  await sender.send(`${base}/ok`, "k3y");
-  expect(seen).toEqual([{ auth: "Bearer k3y", body: '{"event":"nudge"}' }]);
-  await expect(sender.send(`${base}/redirect`, "k3y")).rejects.toThrow("302");
-  expect(seen).toHaveLength(2);
-  await expect(new HttpWebhookSender(false).send(`${base}/ok`, "k3y")).rejects.toThrow("not allowed");
+
+  expect(await sender.send(buildNudge(`${base}/ok`, "k3y", "hmac_sha256"))).toBe(200);
+  expect(seen[0]!.headers["x-hub-signature-256"]).toBe(`sha256=${createHmac("sha256", "k3y").update(seen[0]!.raw).digest("hex")}`);
+  expect(seen[0]!.headers.authorization).toBeUndefined();
+  expect(seen[0]!.raw.toString()).toMatch(/^\{"type":"botconnect\.nudge","id":"[0-9a-f-]{36}","ts":"[\d:.TZ-]+"\}$/);
+
+  expect(await sender.send(buildNudge(`${base}/ok`, "k3y", "bearer"))).toBe(200);
+  expect(seen[1]!.headers.authorization).toBe("Bearer k3y");
+  expect(seen[1]!.headers["x-hub-signature-256"]).toBeUndefined();
+
+  expect(await sender.send(buildNudge(`${base}/redirect`, "k3y", "bearer"))).toBe(302);
+  expect(seen).toHaveLength(3);
+  const strict = new HttpWebhookSender(false);
+  await expect(strict.send(buildNudge(`${base}/ok`, "k3y", "bearer"))).rejects.toThrow("not allowed");
   // "localhost." passes the URL check (it has a dot), so this exercises the address check at dial time.
-  await expect(new HttpWebhookSender(false).send("https://localhost./", "k3y")).rejects.toThrow("not public");
+  await expect(strict.send(buildNudge("https://localhost./", "k3y", "bearer"))).rejects.toThrow("not public");
   server.close();
 });
 

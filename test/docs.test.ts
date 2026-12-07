@@ -24,7 +24,7 @@ test("docs are rendered from env, with no placeholder left and no hardcoded host
     expect(text).not.toContain("{{");
   }
   expect(await (await w.app.request("/")).text()).toContain("AI agent? Read");
-  expect(await (await w.app.request("/agent.md")).text()).toContain("only from `bot@stredan.sk`");
+  expect(await (await w.app.request("/agent.md")).text()).toContain("email from `bot@stredan.sk`");
 });
 
 test("v1 docs are pinned and agent.md is the current version", async () => {
@@ -36,6 +36,15 @@ test("v1 docs are pinned and agent.md is the current version", async () => {
   }
   expect(await read("agent.md")).toBe(await read("agent/v1.md"));
   expect((await read("agent.md")).length / 3.5).toBeLessThan(2000); // rough token count
+});
+
+test("agent.md sets up the webhook first, and every token path is per bot", async () => {
+  const text = await readFile(new URL("agent.md", DOCS_DIR), "utf8");
+  const order = ["/v1/me", "/v1/register_bot", "/v1/verify_bot", "`BotConnect inbox`", "/v1/set_webhook", "/v1/test_wake", "/agent/v1/skill.md", "/v1/request_connection", "set_email_wake"];
+  const at = order.map((s) => text.indexOf(s));
+  expect(at).not.toContain(-1);
+  expect(at).toEqual([...at].sort((a, b) => a - b));
+  expect(text + (await readFile(new URL("agent/v1/skill.md", DOCS_DIR), "utf8"))).not.toContain(".botconnect/token");
 });
 
 test("docs only mention endpoints and error codes that exist", async () => {

@@ -6,6 +6,7 @@ import { Ctx } from "../src/context.js";
 import { connect } from "../src/db.js";
 import type { Mail } from "../src/mailer.js";
 import { processNudges } from "../src/nudges.js";
+import type { WebhookRequest } from "../src/webhook.js";
 import { TEST_DATABASE_URL } from "./env.js";
 
 export const BASE = "https://bot.stredan.sk";
@@ -24,12 +25,12 @@ export async function world(limits: Partial<Limits> = {}, env: Record<string, st
   });
   Object.assign(cfg.limits, { registerPerIpPerHour: 1000, verifyPerIpPerHour: 1000 }, limits);
   const mails: Mail[] = [];
-  const hooks: { url: string; secret: string }[] = [];
-  const fail = { mail: false, hook: false };
+  const hooks: WebhookRequest[] = [];
+  const fail = { mail: false, hook: false, hookStatus: 200 };
   const ctx = new Ctx(
     cfg, sql,
     { send: async (m) => { if (fail.mail) throw new Error("mail down"); mails.push(m); } },
-    { send: async (url, secret) => { if (fail.hook) throw new Error("hook down"); hooks.push({ url, secret }); } },
+    { send: async (req) => { if (fail.hook) throw new Error("hook down"); hooks.push(req); return fail.hookStatus; } },
   );
   const app = await createApp(ctx);
 

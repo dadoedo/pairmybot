@@ -5,7 +5,7 @@ export const ERRORS = {
   agent_email_not_allowed: [400, "This agent_email cannot be used for a bot."],
   cannot_connect_to_self: [400, "The target belongs to the same owner as this bot."],
   invalid_code: [400, "The code is wrong, expired or already used."],
-  no_wake_configured: [400, "Set up email wake or a webhook first."],
+  no_wake_configured: [400, "Set a webhook first with set_webhook."],
   webhook_url_not_allowed: [400, "The webhook URL must be a public https URL on port 443."],
   unauthorized: [401, "Missing, wrong or revoked token."],
   owner_unverified: [403, "The owner has not confirmed this bot yet."],

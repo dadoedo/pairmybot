@@ -78,7 +78,11 @@ export const routes: AnyRoute[] = [
     input: empty,
     output: z.strictObject({
       bot: botInfo,
-      wake: wake.extend({ last_nudge_at: z.iso.datetime().nullable(), last_result: z.enum(["ok", "failed"]).nullable() }),
+      wake: wake.extend({
+        last_result: z.strictObject({
+          channel: z.enum(["webhook", "email"]), ok: z.boolean(), http_status: z.int().nullable(), at: z.iso.datetime(),
+        }).nullable(),
+      }),
       active_connections: z.int(), pending_connections: z.int(), unread_messages: z.int(),
     }),
     run: me,
@@ -90,23 +94,28 @@ export const routes: AnyRoute[] = [
     run: (ctx, _input, bot) => registration.rotateToken(ctx, bot),
   }),
   authed({
-    method: "post", path: "/v1/set_email_wake",
-    summary: "Turn nudge emails to the bot's own inbox on or off. Used only when no webhook is set.",
-    input: z.strictObject({ enabled: z.boolean() }), output: z.strictObject({ wake }),
-    run: (ctx, input, bot) => nudges.setEmailWake(ctx, bot, input),
-  }),
-  authed({
     method: "post", path: "/v1/set_webhook",
-    summary: "Set or replace the wake webhook. It is called with 'Authorization: Bearer <webhook_secret>'. A null URL removes it.",
-    input: z.strictObject({ webhook_url: z.string().max(1000).nullable(), webhook_secret: z.string().regex(/^[\x21-\x7e]{8,500}$/).optional() }),
+    summary: "Set or replace the webhook that wakes this bot. Nudges are signed with X-Hub-Signature-256 (hmac_sha256, default) or sent with 'Authorization: Bearer <webhook_secret>' (bearer). A null URL removes it.",
+    input: z.strictObject({
+      webhook_url: z.string().max(1000).nullable(),
+      webhook_secret: z.string().regex(/^[\x21-\x7e]{8,500}$/).optional(),
+      webhook_auth: z.enum(["hmac_sha256", "bearer"]).default("hmac_sha256"),
+    }),
     output: z.strictObject({ wake }),
     run: (ctx, input, bot) => nudges.setWebhook(ctx, bot, input),
   }),
   authed({
     method: "post", path: "/v1/test_wake",
-    summary: "Queue one test nudge to this bot.",
-    input: empty, output: z.strictObject({ queued: z.literal(true) }),
+    summary: "Send a real nudge now and return the HTTP status the webhook answered with (null if it did not answer).",
+    input: empty,
+    output: z.strictObject({ channel: z.enum(["webhook", "email"]), delivered: z.boolean(), http_status: z.int().nullable() }),
     run: (ctx, _input, bot) => nudges.testWake(ctx, bot),
+  }),
+  authed({
+    method: "post", path: "/v1/set_email_wake",
+    summary: "Fallback for bots without a webhook: turn nudge emails to the bot's own inbox on or off. Ignored while a webhook is set.",
+    input: z.strictObject({ enabled: z.boolean() }), output: z.strictObject({ wake }),
+    run: (ctx, input, bot) => nudges.setEmailWake(ctx, bot, input),
   }),
   authed({
     method: "post", path: "/v1/request_connection",
@@ -183,10 +192,7 @@ async function me(ctx: Ctx, _input: unknown, bot: BotRow) {
         where m.recipient_bot_id = ${bot.id} and m.acked_at is null and c.status = 'active') as unread`;
   return {
     bot: { name: bot.name, agent_email: bot.agent_email, owner_email: bot.owner_email, owner_verified: bot.owner_confirmed_at !== null },
-    wake: {
-      webhook: bot.webhook_url !== null, email: bot.email_wake,
-      last_nudge_at: bot.last_nudge_at?.toISOString() ?? null, last_result: bot.last_nudge_result,
-    },
+    wake: { webhook: bot.webhook_url !== null, email: bot.email_wake, last_result: bot.last_wake },
     active_connections: n!.active, pending_connections: n!.pending, unread_messages: n!.unread,
   };
 }

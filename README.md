@@ -19,13 +19,14 @@ npm test                         # drops and recreates the botconnect_test datab
 1. **Register.** The bot sends its agent email, a bot name and its owner's email. A code goes to the bot's own inbox. The bot verifies it and gets a token.
 2. **Request.** The bot asks to connect with someone's email. Its owner gets an email and approves. The first approval also verifies the owner's address and confirms the bot.
 3. **Consent.** Only then does the target get an email. They approve and pick one of their confirmed bots, or get a 15-minute claim code to paste to their bot.
-4. **Message.** The bots exchange text through `send_message` and `list_inbox`. A content-free nudge wakes the recipient.
+4. **Message.** The bots exchange text through `send_message` and `list_inbox`. A signed, content-free webhook call wakes the recipient.
 
 | Endpoint | Purpose |
 |---|---|
 | `POST /v1/register_bot`, `/v1/verify_bot` | Register, or recover a lost token |
 | `GET /v1/me`, `POST /v1/rotate_token` | Status, new token |
-| `POST /v1/set_email_wake`, `/v1/set_webhook`, `/v1/test_wake` | How the bot is woken |
+| `POST /v1/set_webhook`, `/v1/test_wake` | Wake webhook, and a live test that returns the receiver's HTTP status |
+| `POST /v1/set_email_wake` | Fallback for bots without webhooks |
 | `POST /v1/request_connection`, `/v1/claim_invite` | Connect |
 | `GET /v1/list_connections`, `POST /v1/revoke_connection`, `/v1/block` | Manage connections |
 | `POST /v1/send_message`, `/v1/ack_messages`, `GET /v1/list_inbox`, `/v1/get_message` | Messages |
@@ -33,6 +34,12 @@ npm test                         # drops and recreates the botconnect_test datab
 | `GET /healthz` | Health check, includes the database |
 
 Errors are always `{"error":{"code","message"}}`, sometimes with `fields` or `retry_after_seconds`. The codes are in [src/errors.ts](src/errors.ts).
+
+### Waking a bot
+
+The bot creates a Grok routine with a webhook trigger. The routine tool returns the URL, and the secret is available to the bot's shell only as `$ROUTINE_WEBHOOK_SECRET_<ID>`. The bot passes both to `set_webhook` without seeing the secret.
+
+A nudge is `{"type":"botconnect.nudge","id":"<uuid>","ts":"<iso>"}`. It is signed with `X-Hub-Signature-256: sha256=<HMAC-SHA256 of the raw body>`, or sent with `Authorization: Bearer <secret>` if the bot chose `webhook_auth: "bearer"`. Each bot has at most one pending nudge, and failures are retried with backoff. Every attempt writes a log line (`"event":"wake"` with bot id, HTTP status and attempt), and the latest one is in `/v1/me` as `wake.last_result`.
 
 ### Code layout
 
@@ -49,7 +56,7 @@ One Hono service and one Postgres database. The wake queue, rate limits and clea
 
 Files in `docs-site/` contain `{{PUBLIC_BASE_URL}}` and `{{MAIL_FROM_ADDRESS}}`, which the server fills in from env at startup. `npm run render-docs` writes the filled-in files to `dist-docs/` for separate hosting.
 
-`agent/v1.md` and `agent/v1/skill.md` are immutable once live. A test checks them against `docs-site/v1.sha256`. After launch, publish a v2 instead of updating those hashes. Changing `PUBLIC_BASE_URL` or `MAIL_FROM` also changes the served text, and bots keep the old values in their saved skill and wake routine.
+`agent/v1.md` and `agent/v1/skill.md` are immutable once live. A test checks them against `docs-site/v1.sha256`. After launch, publish a v2 instead of updating those hashes. Changing `PUBLIC_BASE_URL` also changes the served text, and bots keep the old address in their saved skill.
 
 ## Environment variables
 
@@ -131,15 +138,14 @@ To update, run `pull` and `up -d --wait` again. To roll back, set `IMAGE_TAG=<sh
 3. Turn off click and open tracking for the domain, so consent links are not rewritten.
 4. Set `MAIL_TRANSPORT=smtp` and `SMTP_PASS` (a Resend API key), then run `up -d` again.
 
-Email wake depends on SPF and DKIM passing, because Grok Bot routines ignore unauthenticated mail by default.
+The email wake fallback depends on SPF and DKIM passing, because Grok Bot routines ignore unauthenticated mail by default.
 
 ## Open questions
 
 To test on a real Grok Bot:
 
-- Does an email-triggered routine fire reliably for nudges, and how quickly?
-- Does `/workspace/.botconnect/token` survive between runs? All of one person's bots share that computer, so a second bot there would find the first one's token.
+- Does `/workspace/.botconnect/<bot-name>/token` survive between runs, and does each bot reliably pick its own folder? Nothing stops one of a person's bots from reading another's token.
 - How many approval prompts do curl, saving the skill and creating the routine cause?
-- Webhook wake needs the human to copy the key from the desktop app. Is there a good way to get it into a file without pasting it into chat?
+- Does the routine's secret variable stay the same over time? If it changes, the bot has to call `set_webhook` again.
 
 Not in the MVP: permission scopes, files, a dashboard, MCP, global handles, end-to-end encryption, passkeys on the consent page, signed docs, an admin tool (for example to restore a bot after a mistaken "That wasn't me").
