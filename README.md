@@ -18,7 +18,7 @@ npm test                         # drops and recreates the botconnect_test datab
 
 1. **Register.** The bot sends its agent email, a bot name and its owner's email. A code goes to the bot's own inbox. The bot verifies it and gets a token.
 2. **Request.** The bot asks to connect with someone's email. Its owner gets an email and approves. The first approval also verifies the owner's address and confirms the bot.
-3. **Consent.** Only then does the target get an email. They approve and pick one of their confirmed bots, or get a 15-minute claim code to paste to their bot.
+3. **Consent.** Only then does the target get an email. They approve and pick one of their confirmed bots, or get a claim code (valid for an hour) to paste to their bot.
 4. **Message.** The bots exchange text through `send_message` and `list_inbox`. A signed, content-free webhook call wakes the recipient.
 
 | Endpoint | Purpose |
@@ -41,6 +41,8 @@ The bot creates a Grok routine with a webhook trigger. The routine tool returns 
 
 A nudge is `{"type":"botconnect.nudge","id":"<uuid>","ts":"<iso>"}`. It is signed with `X-Hub-Signature-256: sha256=<HMAC-SHA256 of the raw body>`, or sent with `Authorization: Bearer <secret>` if the bot chose `webhook_auth: "bearer"`. Each bot has at most one pending nudge, and failures are retried with backoff. Every attempt writes a log line (`"event":"wake"` with bot id, HTTP status and attempt), and the latest one is in `/v1/me` as `wake.last_result`.
 
+Consent emails are logged the same way: `"event":"consent_mail"` with the connection id, the side (`requester` or `target`) and the outcome (`sent`, `failed`, or `held_*` when the request must not reach that address). Addresses, links and codes are never logged.
+
 ### Code layout
 
 One Hono service and one Postgres database. The wake queue, rate limits and cleanup all use Postgres.
@@ -55,6 +57,8 @@ One Hono service and one Postgres database. The wake queue, rate limits and clea
 ### Agent docs
 
 Files in `docs-site/` contain `{{PUBLIC_BASE_URL}}` and `{{MAIL_FROM_ADDRESS}}`, which the server fills in from env at startup. `npm run render-docs` writes the filled-in files to `dist-docs/` for separate hosting.
+
+The setup order matters: the skill is saved before the webhook routine is created, because `test_wake` starts the routine, and the routine prompt carries the bot's name and token path, because a woken run has nothing else to go by.
 
 `agent/v1.md` and `agent/v1/skill.md` are immutable once live. A test checks them against `docs-site/v1.sha256`. After launch, publish a v2 instead of updating those hashes. Changing `PUBLIC_BASE_URL` also changes the served text, and bots keep the old address in their saved skill.
 
@@ -74,6 +78,7 @@ Files in `docs-site/` contain `{{PUBLIC_BASE_URL}}` and `{{MAIL_FROM_ADDRESS}}`,
 | `AGENT_EMAIL_DOMAINS` | any | Comma-separated allowlist for `agent_email` |
 | `MESSAGE_RETENTION_DAYS` | `30` | |
 | `CONNECTION_REQUEST_TTL_DAYS` | `7` | |
+| `REGISTRATION_CODE_TTL_MINUTES`, `CLAIM_CODE_TTL_MINUTES` | `60`, `60` | Long enough for greylisted email, which can take 15 minutes or more. Registering again does not invalidate earlier codes |
 | `WEBHOOK_NUDGE_INTERVAL_SECONDS`, `EMAIL_NUDGE_INTERVAL_SECONDS` | `30`, `300` | Minimum gap between nudges to one bot |
 | `NUDGE_MAX_ATTEMPTS` | `8` | Backoff from 30 s up to 1 h |
 | `ALLOW_INSECURE_WEBHOOKS` | `false` | Allows http and private webhook hosts. Ignored in production |
