@@ -1,0 +1,107 @@
+import { afterAll, beforeEach, expect } from "vitest";
+import { routes } from "../src/api.js";
+import { createApp } from "../src/app.js";
+import { loadConfig, type Limits } from "../src/config.js";
+import { Ctx } from "../src/context.js";
+import { connect } from "../src/db.js";
+import type { Mail } from "../src/mailer.js";
+import { processNudges } from "../src/nudges.js";
+import { TEST_DATABASE_URL } from "./env.js";
+
+export const BASE = "https://bot.stredan.sk";
+export const sql = connect(TEST_DATABASE_URL);
+afterAll(() => sql.end());
+beforeEach(async () => {
+  await sql`truncate accounts, bots, registrations, connections, blocks, email_links, suppressions, messages, nudges, rate_counters cascade`;
+});
+
+export interface Res { status: number; body: any; raw: string }
+
+export async function world(limits: Partial<Limits> = {}, env: Record<string, string> = {}) {
+  const cfg = loadConfig({
+    PUBLIC_BASE_URL: BASE, DATABASE_URL: TEST_DATABASE_URL, MAIL_FROM: "BotConnect <bot@stredan.sk>",
+    ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"), ...env,
+  });
+  Object.assign(cfg.limits, { registerPerIpPerHour: 1000, verifyPerIpPerHour: 1000 }, limits);
+  const mails: Mail[] = [];
+  const hooks: { url: string; secret: string }[] = [];
+  const fail = { mail: false, hook: false };
+  const ctx = new Ctx(
+    cfg, sql,
+    { send: async (m) => { if (fail.mail) throw new Error("mail down"); mails.push(m); } },
+    { send: async (url, secret) => { if (fail.hook) throw new Error("hook down"); hooks.push({ url, secret }); } },
+  );
+  const app = await createApp(ctx);
+
+  /** Calls the API. Every 200 is checked against the response schema that /openapi.json is generated from. */
+  async function api(op: string, opts: { token?: string; body?: unknown; query?: Record<string, string> } = {}): Promise<Res> {
+    const route = routes.find((r) => r.path === `/v1/${op}`);
+    if (!route) throw new Error(`no route ${op}`);
+    const qs = opts.query ? `?${new URLSearchParams(opts.query)}` : "";
+    const res = await app.request(route.path + qs, {
+      method: route.method.toUpperCase(),
+      headers: opts.token ? { authorization: `Bearer ${opts.token}` } : {},
+      body: route.method === "post" ? JSON.stringify(opts.body ?? {}) : undefined,
+    });
+    await ctx.flush();
+    const raw = await res.text();
+    const body = JSON.parse(raw);
+    if (res.status === 200) route.output.parse(body);
+    else expect(body.error).toMatchObject({ code: expect.any(String), message: expect.any(String) });
+    return { status: res.status, body, raw };
+  }
+
+  async function page(path: string, form?: Record<string, string>) {
+    const res = await app.request(path, form ? { method: "POST", body: new URLSearchParams(form) } : {});
+    await ctx.flush();
+    return { status: res.status, text: await res.text() };
+  }
+
+  const lastMail = (to: string, subject = ""): Mail => {
+    const m = mails.findLast((x) => x.to === to && x.subject.includes(subject));
+    if (!m) throw new Error(`no mail to ${to}`);
+    return m;
+  };
+  const mailsTo = (to: string) => mails.filter((m) => m.to === to);
+  const link = (to: string, kind: "c" | "u" = "c") => new RegExp(`${BASE}(/${kind}/[\\w-]+)`).exec(lastMail(to).text)![1]!;
+
+  async function startRegistration(agent: string, owner: string, name = "assistant") {
+    const reg = await api("register_bot", { body: { agent_email: agent, bot_name: name, owner_email: owner } });
+    expect(reg.status).toBe(200);
+    const code = /code: ([A-Z0-9-]+)/.exec(lastMail(agent, "registration code").text)![1]!;
+    return { registration_id: reg.body.registration_id as string, code };
+  }
+  async function register(agent: string, owner: string, name = "assistant"): Promise<string> {
+    const res = await api("verify_bot", { body: await startRegistration(agent, owner, name) });
+    expect(res.status).toBe(200);
+    return res.body.token;
+  }
+  const request = (token: string, owner_email: string, extra: object = {}) =>
+    api("request_connection", { token, body: { owner_email, ...extra } });
+  const claimCode = (html: string) => /claim code ([A-Z0-9]{4}-[A-Z0-9]{4})/.exec(html)![1]!;
+
+  /** David (with a bot) and René (without one) go through the whole flow. */
+  async function connected() {
+    const david = await register(DAVID_BOT, DAVID);
+    const id = (await request(david, RENE)).body.connection.id as string;
+    await page(link(DAVID), { action: "approve" });
+    const approved = await page(link(RENE), { action: "approve", bot: "new" });
+    const rene = await register(RENE_BOT, RENE, "helper");
+    const claim = await api("claim_invite", { token: rene, body: { code: claimCode(approved.text) } });
+    expect(claim.body.connection).toMatchObject({ id, status: "active" });
+    return { david, rene, id };
+  }
+  let n = 0;
+  const send = (token: string, connection_id: string, text: string, extra: object = {}) =>
+    api("send_message", { token, body: { connection_id, text, idempotency_key: `test-key-${++n}`, ...extra } });
+  const status = async (token: string, id: string) =>
+    (await api("list_connections", { token })).body.connections.find((c: { id: string }) => c.id === id)?.status;
+  const nudge = () => processNudges(ctx);
+
+  return { ctx, cfg, app, api, page, mails, hooks, fail, lastMail, mailsTo, link, startRegistration, register, request, claimCode, connected, send, status, nudge };
+}
+
+export const DAVID = "david@example.com";
+export const RENE = "rene@example.org";
+export const DAVID_BOT = "david@agents.example";
+export const RENE_BOT = "rene@agents.example";
