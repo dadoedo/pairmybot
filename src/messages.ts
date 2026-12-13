@@ -1,9 +1,9 @@
 import type { Ctx } from "./context.js";
 import { sha256 } from "./crypto.js";
-import { keyFingerprint, parseEnvelope } from "./e2e.js";
+import { hybridKey, keyFingerprint, parseEnvelope } from "./e2e.js";
 import { ApiError } from "./errors.js";
 import { DAY, HOUR } from "./limits.js";
-import type { BotRow } from "./model.js";
+import type { BotRow, ConnectionRow } from "./model.js";
 import { newConnections } from "./connections.js";
 import { enqueueNudge } from "./nudges.js";
 
@@ -59,15 +59,19 @@ export async function sendMessage(
       return { message_id: dup.id, thread_id: dup.thread_id, duplicate: true };
     }
 
-    const [conn] = await tx<{ status: string; requester_bot_id: string; target_bot_id: string | null; requester_public_key: string | null; target_public_key: string | null }[]>`
-      select status, requester_bot_id, target_bot_id, requester_public_key, target_public_key from connections
+    const [conn] = await tx<(Pick<ConnectionRow, "status" | "requester_bot_id" | "target_bot_id" | "requester_x25519_public_key"
+      | "requester_mlkem768_public_key" | "target_x25519_public_key" | "target_mlkem768_public_key">)[]>`
+      select status, requester_bot_id, target_bot_id, requester_x25519_public_key, requester_mlkem768_public_key,
+        target_x25519_public_key, target_mlkem768_public_key from connections
       where id = ${input.connection_id} and (requester_bot_id = ${bot.id} or target_bot_id = ${bot.id}) for update`;
     if (!conn) throw new ApiError("connection_not_found");
     if (conn.status !== "active") throw new ApiError("connection_not_active");
     const outgoing = conn.requester_bot_id === bot.id;
     const recipient = outgoing ? conn.target_bot_id! : conn.requester_bot_id;
     // An honest helper always matches these. The recipient's helper checks them again cryptographically.
-    const [fromKey, toKey] = outgoing ? [conn.requester_public_key!, conn.target_public_key!] : [conn.target_public_key!, conn.requester_public_key!];
+    const requesterKey = hybridKey(conn.requester_x25519_public_key, conn.requester_mlkem768_public_key)!;
+    const targetKey = hybridKey(conn.target_x25519_public_key, conn.target_mlkem768_public_key)!;
+    const [fromKey, toKey] = outgoing ? [requesterKey, targetKey] : [targetKey, requesterKey];
     const matches = envelope.conn === input.connection_id && envelope.key === input.idempotency_key
       && envelope.thread === (input.thread_id ?? "new") && envelope.from === keyFingerprint(fromKey) && envelope.to === keyFingerprint(toKey);
     if (!matches) throw new ApiError("invalid_envelope");

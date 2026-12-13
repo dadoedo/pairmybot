@@ -15,7 +15,9 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "render-docs": "tsx --env-file-if-exists=.env scripts/render-docs.ts",
-    "pin-docs": "tsx scripts/pin-docs.ts"
+    "pin-docs": "tsx scripts/pin-docs.ts",
+    "build:client": "tsx scripts/build-client.ts",
+    "check:client": "tsx scripts/build-client.ts --check"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
@@ -25,8 +27,10 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@noble/post-quantum": "0.8.0",
     "@types/node": "^22.20.7",
     "@types/nodemailer": "^8.0.2",
+    "esbuild": "0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

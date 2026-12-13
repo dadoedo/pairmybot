@@ -29,7 +29,23 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
+      # The served helper must be exactly a fresh build of clients/pairmybot.src.mjs.
+      - run: npm run check:client
       - run: npm test
+
+  # The served helper must run as agents run it: one file, plain node, no npm install.
+  standalone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        node: [18, 20, 22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node test/standalone-smoke.mjs docs-site/agent/v1/pairmybot.mjs
 
   # The production image must build on every change; nothing is pushed here.
   docker:
@@ -46,7 +62,7 @@ jobs:
 
   # Publishes the image only. Deployment is manual, see README.
   image:
-    needs: [test, docker]
+    needs: [test, standalone, docker]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15

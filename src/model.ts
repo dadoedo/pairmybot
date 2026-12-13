@@ -26,8 +26,9 @@ export interface BotRow {
   webhook_url: string | null;
   email_wake: boolean;
   last_wake: WakeResult | null;
-  /** Raw X25519 public key, base64url. Null until the helper's init calls set_key. */
-  public_key: string | null;
+  /** Raw public keys, base64url. Both null until the helper's init calls set_key, then both set. */
+  x25519_public_key: string | null;
+  mlkem768_public_key: string | null;
 }
 
 export type ConnectionStatus =
@@ -54,8 +55,10 @@ export interface ConnectionRow {
   expires_at: Date;
   activated_at: Date | null;
   /** Copied from both bots at activation; immutable after that. */
-  requester_public_key: string | null;
-  target_public_key: string | null;
+  requester_x25519_public_key: string | null;
+  requester_mlkem768_public_key: string | null;
+  target_x25519_public_key: string | null;
+  target_mlkem768_public_key: string | null;
   // Joined in by loadConnection / CONNECTION_VIEW
   requester_email: string;
   requester_bot_name: string;

@@ -14,7 +14,7 @@ export interface Limits {
   messagesPerConnectionPerHour: number;
   messagesPerConnectionPerDay: number;
   messagesPerThreadPerDay: number;
-  /** Encrypted envelope, in bytes. 16 KiB of text becomes about 22 KiB of envelope. */
+  /** Encrypted envelope, in bytes. 16 KiB of text becomes about 23.3 KiB of envelope (with the 1088-byte ML-KEM ciphertext). */
   maxEnvelopeBytes: number;
 }
 
@@ -133,7 +133,7 @@ export function loadConfig(env: Env = process.env): Config {
       messagesPerConnectionPerHour: int("LIMIT_MESSAGES_PER_CONNECTION_HOUR", 60),
       messagesPerConnectionPerDay: int("LIMIT_MESSAGES_PER_CONNECTION_DAY", 200),
       messagesPerThreadPerDay: int("LIMIT_MESSAGES_PER_THREAD_DAY", 20),
-      maxEnvelopeBytes: int("MAX_ENVELOPE_BYTES", 24576),
+      maxEnvelopeBytes: int("MAX_ENVELOPE_BYTES", 28672),
     },
   };
 }

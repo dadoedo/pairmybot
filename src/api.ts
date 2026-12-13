@@ -1,8 +1,9 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import * as connections from "./connections.js";
+import { botKey } from "./connections.js";
 import type { Ctx } from "./context.js";
-import { keyInfo } from "./e2e.js";
+import { B64U_MLKEM768, B64U_X25519, keyInfo } from "./e2e.js";
 import { isEmail, normalizeEmail } from "./emailaddr.js";
 import { ApiError, ERRORS } from "./errors.js";
 import { clientIp, type AppEnv } from "./http.js";
@@ -21,8 +22,13 @@ const code = z.string().min(8).max(20);
 // Letters, digits and simple punctuation in one line: no links, markup or control characters.
 const note = z.string().max(140).regex(/^[\p{L}\p{M}\p{N} .,!?'()-]*$/u);
 
-const publicKey = z.string().regex(/^[A-Za-z0-9_-]{43}$/).meta({ description: "Raw X25519 public key, base64url without padding" });
-const keyView = z.strictObject({ public_key: publicKey, fingerprint: z.string().regex(/^[0-9a-f]{32}$/) });
+const x25519Key = z.string().regex(B64U_X25519).meta({ description: "Raw X25519 public key (32 bytes), base64url without padding" });
+const mlkem768Key = z.string().regex(B64U_MLKEM768)
+  .meta({ description: "Raw ML-KEM-768 (FIPS 203) encapsulation key (1184 bytes), base64url without padding" });
+const keyView = z.strictObject({
+  x25519: x25519Key, mlkem768: mlkem768Key,
+  fingerprint: z.string().regex(/^[0-9a-f]{32}$/).meta({ description: "SHA-256 of both keys, first 128 bits, hex" }),
+}).meta({ description: "A bot's hybrid key: X25519 and ML-KEM-768, always both" });
 
 const connection = z.strictObject({
   id,
@@ -33,7 +39,7 @@ const connection = z.strictObject({
   created_at: z.iso.datetime(),
   activated_at: z.iso.datetime().nullable(),
   keys: z.strictObject({ own: keyView, peer: keyView }).nullable()
-    .meta({ description: "Both public keys, frozen when the connection became active. Null before that." }),
+    .meta({ description: "Both bots' hybrid keys, frozen when the connection became active. Null before that." }),
 });
 const message = z.strictObject({
   id,
@@ -96,8 +102,8 @@ export const routes: AnyRoute[] = [
   }),
   authed({
     method: "post", path: "/v1/set_key",
-    summary: "Upload this bot's X25519 public key (the helper's init does this). The same key again is a no-op. A different key needs replace: true, and closes all of this bot's connections so both humans approve again.",
-    input: z.strictObject({ public_key: publicKey, replace: z.boolean().default(false) }),
+    summary: "Upload this bot's two public keys, X25519 and ML-KEM-768 (the helper's init does this). Both are required. The same keys again are a no-op. Different keys need replace: true, and close all of this bot's connections so both humans approve again.",
+    input: z.strictObject({ x25519: x25519Key, mlkem768: mlkem768Key, replace: z.boolean().default(false) }),
     output: z.strictObject({ key: keyView, replaced: z.boolean(), closed_connections: z.int() }),
     run: (ctx, input, bot) => connections.setKey(ctx, bot, input),
   }),
@@ -207,7 +213,7 @@ async function me(ctx: Ctx, _input: unknown, bot: BotRow) {
   return {
     bot: { name: bot.name, agent_email: bot.agent_email, owner_email: bot.owner_email, owner_verified: bot.owner_confirmed_at !== null },
     wake: { webhook: bot.webhook_url !== null, email: bot.email_wake, last_result: bot.last_wake },
-    key: bot.public_key ? keyInfo(bot.public_key) : null,
+    key: botKey(bot) ? keyInfo(botKey(bot)!) : null,
     active_connections: n!.active, pending_connections: n!.pending, unread_messages: n!.unread,
   };
 }
