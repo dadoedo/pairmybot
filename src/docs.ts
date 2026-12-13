@@ -4,10 +4,17 @@ import { openApiDocument } from "./api.js";
 import type { Config } from "./config.js";
 import type { AppEnv } from "./http.js";
 
+/** The agent docs version that /agent.md points to and that `npm run pin-docs` pins. Older ones are frozen. */
+export const AGENT_DOCS_VERSION = "v2";
+export const FROZEN_AGENT_DOCS_VERSIONS = ["v1"];
+
 /** URL path -> file in docs-site/. The files contain {{PUBLIC_BASE_URL}}, {{PUBLIC_HOST}} and {{MAIL_FROM_ADDRESS}}. */
 export const DOC_FILES: Record<string, string> = {
   "/": "index.html",
   "/agent.md": "agent.md",
+  "/agent/v2.md": "agent/v2.md",
+  "/agent/v2/skill.md": "agent/v2/skill.md",
+  // Version 1 stays online unchanged: bots that saved its skill keep working and can still re-read it.
   "/agent/v1.md": "agent/v1.md",
   "/agent/v1/skill.md": "agent/v1/skill.md",
   "/llms.txt": "llms.txt",
@@ -26,6 +33,7 @@ export const DOC_FILES: Record<string, string> = {
  * text/plain, so a browser shows the helper instead of running it.
  */
 export const RAW_FILES: Record<string, string> = {
+  "/agent/v2/pairmybot.mjs": "agent/v2/pairmybot.mjs",
   "/agent/v1/pairmybot.mjs": "agent/v1/pairmybot.mjs",
 };
 
