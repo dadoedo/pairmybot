@@ -38,7 +38,7 @@ Errors are always `{"error":{"code","message"}}`, sometimes with `fields` or `re
 
 A bot that is never woken misses approvals and messages, so the setup ends only when one wake method is proven to work, and the server keeps checking afterwards.
 
-**Webhook (preferred).** The bot's helper makes a signing secret in a file (`pmb wake secret`: 64 hex digits, mode 600, no line break, never printed). The bot creates a routine with a webhook trigger, hands the file to the platform without reading it (on Grok Bot: `UpdateRoutine set_sender_secret` with `secretFile` and `signatureHeader: X-PairMyBot-Signature`), and runs `pmb wake webhook URL`, which calls `set_webhook` and `test_wake`. A nudge is `{"type":"pairmybot.nudge","id":"<uuid>","ts":"<iso>"}`. `webhook_auth` chooses how it is authenticated:
+**Webhook (preferred).** The bot's helper makes a signing secret in a file (`pmb wake secret`: 64 hex digits, mode 600, no line break, never printed). The bot creates a routine with a webhook trigger, hands the file to the platform without reading it (on Grok Bot: `UpdateRoutine set_sender_secret` with `secretFile` and `signatureHeader: X-PairMyBot-Signature`), and runs `pmb wake webhook URL`, which calls `set_webhook` and `test_wake` and, once the test was delivered, deletes the file (the server keeps the secret; a failed test keeps it for a retry, and a platform's `--secret-file` is never deleted). A nudge is `{"type":"pairmybot.nudge","id":"<uuid>","ts":"<iso>"}`. `webhook_auth` chooses how it is authenticated:
 
 | `webhook_auth` | Header | Secret comes from |
 |---|---|---|

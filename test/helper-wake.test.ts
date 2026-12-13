@@ -117,7 +117,9 @@ test("wake webhook: registers the file's secret with the timestamped scheme, tes
 
   const ok = await pmb(["wake", "webhook", URL_]);
   expect(ok.code).toBe(0);
-  expect(ok.out).toEqual({ ok: true, channel: "webhook", delivered: true, http_status: 200, auth: "timestamped_hmac_sha256", wake: { webhook: true, email: false, poll: false }, warnings: [] });
+  expect(ok.out).toEqual({ ok: true, channel: "webhook", delivered: true, http_status: 200, auth: "timestamped_hmac_sha256", wake: { webhook: true, email: false, poll: false }, warnings: [], secret_file_deleted: true });
+  // The server has the secret now, so the helper deleted its file.
+  await expect(stat(secretFile)).rejects.toThrow();
   // What reached the receiver is signed with exactly the file's content.
   expect(w.hooks).toHaveLength(1);
   const [, t, v1] = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(w.hooks[0]!.headers[SIGNATURE_HEADER]!)!;
@@ -125,10 +127,16 @@ test("wake webhook: registers the file's secret with the timestamped scheme, tes
   expect((await sql`select webhook_auth, webhook_url from bots where agent_email = ${DAVID_BOT}`)[0]).toEqual({ webhook_auth: "timestamped_hmac_sha256", webhook_url: URL_ });
 
   // The receiver rejects it (wrong secret on its side): reported, with what to do, exit code still 0 as the command itself worked.
+  // The file is kept, so the same command can be retried once the receiver has it.
+  await pmb(["wake", "secret"]);
+  const retrySecret = await readFile(secretFile, "utf8");
   w.fail.hookStatus = 401;
   const refused = await pmb(["wake", "webhook", URL_]);
   expect(refused.out).toMatchObject({ ok: false, delivered: false, http_status: 401, next: [expect.stringContaining("same secret and header")] });
+  expect(refused.out).not.toHaveProperty("secret_file_deleted");
+  expect(await readFile(secretFile, "utf8")).toBe(retrySecret);
   w.fail.hookStatus = 200;
+  expect((await pmb(["wake", "webhook", URL_])).out).toMatchObject({ delivered: true, secret_file_deleted: true });
 
   // After a rotation the same command registers the new secret.
   await pmb(["wake", "secret", "--rotate"]);
@@ -145,15 +153,19 @@ test("wake webhook: registers the file's secret with the timestamped scheme, tes
   for (const bad of [["wake", "webhook"], ["wake", "webhook", "not a url"], ["wake", "webhook", "http://hooks.example.com/r/1"], ["wake", "webhook", URL_, "--auth", "md5"], ["wake"], ["wake", "nonsense"], ["wake", "status", "extra"]]) {
     expect((await pmb(bad)).out.error.code, bad.join(" ")).toBe("usage");
   }
-  expect((await pmb(["wake", "webhook", "https://127.0.0.1/hook"])).out.error.code).toBe("webhook_url_not_allowed");
+  // A URL the server refuses: covered, with the file kept, in the deletion test below.
 
   await neverShown(secret);
+  await neverShown(retrySecret);
   await neverShown(rotated);
   expect((await w.api("me", { token })).body.warnings).toEqual([]);
 });
 
 test("wake webhook with a platform's own secret: --secret-env and --secret-file, never printed; an empty variable is secret_not_synced", { timeout: 60_000 }, async () => {
-  const { pmb, neverShown, w, home } = await setup();
+  const { pmb, neverShown, w, home, secretFile } = await setup();
+  // Our own file is there too; neither --secret-env nor a platform's --secret-file may touch it.
+  await pmb(["wake", "secret"]);
+  const own = await readFile(secretFile, "utf8");
   const ENV_SECRET = "envSecret_3f9a1c77d2";
   const FILE_SECRET = "fileSecret_8b1e04aa55";
 
@@ -167,6 +179,8 @@ test("wake webhook with a platform's own secret: --secret-env and --secret-file,
 
   const viaEnv = await pmb(["wake", "webhook", URL_, "--auth", "hmac_sha256", "--secret-env", "ROUTINE_WEBHOOK_SECRET_96C"], { ROUTINE_WEBHOOK_SECRET_96C: ENV_SECRET });
   expect(viaEnv.out).toMatchObject({ ok: true, delivered: true, auth: "hmac_sha256" });
+  expect(viaEnv.out).not.toHaveProperty("secret_file_deleted");
+  expect(await readFile(secretFile, "utf8")).toBe(own);
   expect(w.hooks.at(-1)!.headers).toEqual({ "x-hub-signature-256": `sha256=${createHmac("sha256", ENV_SECRET).update(w.hooks.at(-1)!.body).digest("hex")}` });
 
   // From a file the platform wrote, here with the line break an editor leaves: it is not part of the secret.
@@ -174,6 +188,10 @@ test("wake webhook with a platform's own secret: --secret-env and --secret-file,
   await writeFile(file, `${FILE_SECRET}\n`);
   const viaFile = await pmb(["wake", "webhook", URL_, "--auth", "bearer", "--secret-file", file]);
   expect(viaFile.out).toMatchObject({ ok: true, delivered: true, auth: "bearer" });
+  // The platform's file belongs to the platform: never deleted.
+  expect(viaFile.out).not.toHaveProperty("secret_file_deleted");
+  expect(await readFile(file, "utf8")).toBe(`${FILE_SECRET}\n`);
+  expect(await readFile(secretFile, "utf8")).toBe(own);
   expect(w.hooks.at(-1)!.headers).toEqual({ authorization: `Bearer ${FILE_SECRET}` });
 
   // Mistakes: a value where a name belongs, both sources at once, a missing file, a secret the server would refuse.
@@ -188,6 +206,7 @@ test("wake webhook with a platform's own secret: --secret-env and --secret-file,
 
   await neverShown(ENV_SECRET);
   await neverShown(FILE_SECRET);
+  await neverShown(own);
 });
 
 test("wake email, wake poll and wake status; the inbox passes the server's warnings on", { timeout: 60_000 }, async () => {
@@ -225,7 +244,8 @@ test("wake email, wake poll and wake status; the inbox passes the server's warni
   await pmb(["wake", "secret"]);
   await pmb(["wake", "webhook", URL_]);
   expect((await pmb(["wake", "email"])).out).toMatchObject({ ok: true, channel: "email", wake: { webhook: true, email: true } });
-  expect((await pmb(["wake", "status"])).out).toMatchObject({ ok: true, has_secret_file: true, wake: { webhook: true, email: true, last_result: { channel: "email", ok: true } } });
+  const both = await pmb(["wake", "status"]);
+  expect(both.out).toMatchObject({ ok: true, has_secret_file: false, secret_note: expect.stringContaining("PairMyBot holds the webhook secret"), wake: { webhook: true, email: true, last_result: { channel: "email", ok: true } } });
   expect((await w.api("me", { token })).body.wake).toMatchObject({ webhook: true, email: true, poll: false });
 });
 
@@ -249,4 +269,71 @@ test("--home puts the bot's folder anywhere, for computers without /workspace; i
   // Exported for callers that need the name without running a command.
   expect(h.SIGNATURE_HEADER).toBe(SIGNATURE_HEADER);
   expect(h.WEBHOOK_AUTHS).toEqual(["timestamped_hmac_sha256", "hmac_sha256", "bearer"]);
+});
+
+test("wake webhook deletes its own secret file only after a delivered test; later commands still work without it", { timeout: 60_000 }, async () => {
+  const { pmb, secretFile, neverShown, w, token, home } = await setup();
+  await pmb(["wake", "secret"]);
+  const secret = await readFile(secretFile, "utf8");
+
+  // An API error (here a URL the server refuses) throws before any test: the file stays for a retry.
+  const refused = await pmb(["wake", "webhook", "https://127.0.0.1/hook"]);
+  expect(refused).toMatchObject({ code: 1, out: { error: { code: "webhook_url_not_allowed" } } });
+  expect(await readFile(secretFile, "utf8")).toBe(secret);
+  // A receiver that gives no answer: not delivered, file kept.
+  w.fail.hookStatus = 500;
+  const down = await pmb(["wake", "webhook", URL_]);
+  expect(down.out).toMatchObject({ ok: false, delivered: false });
+  expect(down.out).not.toHaveProperty("secret_file_deleted");
+  expect(await readFile(secretFile, "utf8")).toBe(secret);
+  // The status before: the file is there, so no note.
+  expect((await pmb(["wake", "status"])).out).toMatchObject({ has_secret_file: true });
+  expect((await pmb(["wake", "status"])).out).not.toHaveProperty("secret_note");
+  w.fail.hookStatus = 200;
+
+  // --secret-file naming our own file is our file all the same: deleted after a delivered test.
+  const viaOwn = await pmb(["wake", "webhook", URL_, "--secret-file", join(home, "assistant", ".", "webhook_secret")]);
+  expect(viaOwn.out).toMatchObject({ ok: true, delivered: true, secret_file_deleted: true });
+  await expect(stat(secretFile)).rejects.toThrow();
+
+  // Without the file: status is healthy and says why the file is missing; the inbox and other wake commands work.
+  const status = await pmb(["wake", "status"]);
+  expect(status.out).toMatchObject({ ok: true, warnings: [], wake: { webhook: true }, has_secret_file: false, secret_note: expect.stringContaining("Do not run wake secret unless") });
+  const inbox = await pmb(["inbox"]);
+  expect(inbox.code).toBe(0);
+  expect(inbox.out).toMatchObject({ messages: [] });
+  expect((await pmb(["wake", "email"])).out).toMatchObject({ ok: true, delivered: true, wake: { webhook: true, email: true } });
+  expect((await pmb(["wake", "poll", "--minutes", "30"])).out).toMatchObject({ ok: true, wake: { webhook: true, poll: true } });
+  // The server still signs with the secret it stored, which the routine has.
+  const before = w.hooks.length;
+  expect((await w.api("test_wake", { token, body: { channel: "webhook" } })).body).toMatchObject({ delivered: true });
+  expect(w.hooks.length).toBe(before + 1);
+  const last = w.hooks.at(-1)!;
+  const [, t, v1] = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(last.headers[SIGNATURE_HEADER]!)!;
+  expect(v1).toBe(createHmac("sha256", secret).update(`${t}.${last.body}`).digest("hex"));
+  // Running wake webhook again explains that nothing is needed, and changes nothing on the server.
+  const again = await pmb(["wake", "webhook", URL_]);
+  expect(again).toMatchObject({ code: 1, out: { error: { code: "secret_missing", message: expect.stringContaining("PairMyBot already has the secret") } } });
+  // A new secret is flagged as one that must reach the routine first.
+  const made = await pmb(["wake", "secret"]);
+  expect(made.out).toMatchObject({ created: true, next: expect.stringContaining("This is a new secret") });
+  expect(made.out.next).toContain("without opening or deleting the file");
+  await neverShown(secret);
+});
+
+test("wake webhook: a secret file that cannot be deleted does not turn a delivered test into an error", { timeout: 60_000 }, async () => {
+  const { pmb, secretFile, home } = await setup();
+  await pmb(["wake", "secret"]);
+  const dir = join(home, "assistant");
+  // A folder without write permission: the file cannot be removed (root ignores this, so skip there).
+  if (process.getuid?.() === 0) return;
+  await chmod(dir, 0o500);
+  try {
+    const r = await pmb(["wake", "webhook", URL_]);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatchObject({ ok: true, delivered: true, secret_file_deleted: false, note: expect.stringContaining("could not be deleted") });
+  } finally {
+    await chmod(dir, 0o700);
+  }
+  expect((await stat(secretFile)).isFile()).toBe(true);
 });

@@ -414,6 +414,23 @@ test("agent.md saves the skill before the routine can fire, and every token path
   expect(skill).toContain("/workspace/pairmybot/*/agent_email");
 });
 
+test("agent docs v2: the secret file is kept until wake webhook was delivered, which deletes it itself", async () => {
+  const text = await readFile(new URL("agent.md", DOCS_DIR), "utf8");
+  const skill = await readFile(new URL("agent/v2/skill.md", DOCS_DIR), "utf8");
+  // Grok Bot's set_sender_secret says to delete the file at once; deleting it before step 7 gave secret_missing.
+  const step6 = text.split("### Step 6.")[1]!.split("### Step 7.")[0]!;
+  expect(step6).toContain("Do not delete the secret file yet, even if the routine tool tells you to delete it right away.");
+  expect(step6.indexOf("set_sender_secret")).toBeLessThan(step6.indexOf("Do not delete the secret file yet"));
+  const step7 = text.split("### Step 7.")[1]!.split("Setup is done.")[0]!;
+  for (const s of ['`"secret_file_deleted": true`', "only after the test was delivered", "the file is kept so you can retry", "Do not run `wake secret` again afterwards"]) expect(step7).toContain(s);
+  expect(step7.indexOf(" wake webhook WEBHOOK_URL")).toBeLessThan(step7.indexOf("deletes the secret file itself"));
+  expect(skill).toContain("A platform's `--secret-file` is never deleted.");
+  for (const s of ['`"secret_file_deleted": true`', "Do not delete it before `pmb wake webhook URL` was delivered, even if a routine tool says to.", "A new secret must always go to the routine first"]) expect(skill).toContain(s);
+  // The helper reports exactly the field the docs name.
+  const helperSource = await readFile(new URL("agent/v2/pairmybot.mjs", DOCS_DIR), "utf8");
+  expect(helperSource).toContain("secret_file_deleted");
+});
+
 test("agent docs v2: setup never ends without a wake method, uses the sender secret file, and Fix wake covers every warning", async () => {
   const text = await readFile(new URL("agent.md", DOCS_DIR), "utf8");
   const skill = await readFile(new URL("agent/v2/skill.md", DOCS_DIR), "utf8");
