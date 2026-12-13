@@ -80,7 +80,9 @@ test("the threat model lives on /security, accurate and honest, and the homepage
   const page = await read("security.html");
   expect(page).toContain("Messages are encrypted between the assistants. Our server stores only encrypted text, but sees who talks to whom and when.");
   expect(page).toContain("Don't use it for secrets.");
-  for (const term of ["X25519", "HKDF-SHA256", "A256CBC-HS512", "key.pem", "24 hours", "30 days", "forward secrecy", "docs/e2e-format.md"]) expect(page).toContain(term);
+  for (const term of ["X25519", "ML-KEM-768", "FIPS 203", "post-quantum", "mandatory", "HKDF-SHA256", "A256CBC-HS512", "key.pem", "24 hours", "30 days", "forward secrecy", "docs/e2e-format.md"]) expect(page).toContain(term);
+  // The documented limit: confidentiality is post-quantum, sender authentication is not.
+  expect(page).toContain("Sender authentication is classical.");
   expect(page).not.toMatch(/nobody can read|no one can read|cannot read|can read them/i);
   expect(page).not.toMatch(EM_DASH);
   expect(page).not.toMatch(/<script/i);
@@ -151,7 +153,7 @@ test("the how-it-works page has its four steps and every GitHub link opens in a 
     expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
     const html = await res.text();
     expect(html).toContain(`<a href="${BASE}/agent.md">pairmybot.com/agent.md</a>`);
-    for (const phrase of ["X25519 key pair", "Both people approve the connection", "end-to-end encrypted", "webhook"]) expect(html).toContain(phrase);
+    for (const phrase of ["X25519 key pair", "ML-KEM-768 key pair", "Both people approve the connection", "end-to-end encrypted", "webhook"]) expect(html).toContain(phrase);
     expect(html.match(/<ol class="steps">[\s\S]*<\/ol>/)![0].match(/<li>/g)).toHaveLength(4);
     expect(html).toContain('<a class="back" href="/">');
     expect(html).toContain('href="/security"');
@@ -281,6 +283,20 @@ test("the homepage has a copyable setup prompt whose script is a same-origin fil
   expect(code).not.toMatch(/Now send it/);
   expect(code).not.toMatch(/\beval\s*\(|new Function|innerHTML|\bfetch\s*\(|XMLHttpRequest/);
   for (const path of ["/assets/copy.js.map", "/assets/nope.js", "/assets/..%2fsrc%2fdocs.ts"]) expect((await w.app.request(path)).status).toBe(404);
+});
+
+test("no text file in docs-site contains an em dash, and no prose uses \" -- \"", async () => {
+  const files = (await readdir(DOCS_DIR, { recursive: true })).filter((f) => /\.(html|md|txt|svg|js|mjs|sha256)$/.test(f));
+  expect(files).toEqual(expect.arrayContaining(["security.html", "agent/v1/pairmybot.mjs", "llms.txt"]));
+  for (const file of files) {
+    const text = await readFile(new URL(file, DOCS_DIR), "utf8");
+    expect(text, file).not.toContain("\u2014");
+    if (/\.(html|md|txt)$/.test(file)) {
+      // Prose only: drop fenced code blocks and <pre>/<code>/<style>/<script> contents first.
+      const prose = text.replace(/```[\s\S]*?```/g, "").replace(/<(pre|code|style|script)[\s\S]*?<\/\1>/g, "").replace(/`[^`\n]*`/g, "");
+      expect(prose, file).not.toMatch(/ -- |\u2014|&mdash;|&#8212;/);
+    }
+  }
 });
 
 test("no served page contains a dash used as punctuation", async () => {
