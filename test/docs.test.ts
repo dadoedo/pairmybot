@@ -114,7 +114,7 @@ test("both pages carry the favicon, social preview meta and a header with the ha
     expect(res.headers.get("content-type")).toBe("image/png");
     expect(Buffer.from(await res.arrayBuffer()).equals(await readFile(new URL(path.slice(1), DOCS_DIR)))).toBe(true);
   }
-  for (const [path, url, title] of [["/", `${BASE}/`, "PairMyBot: your AI assistant"], ["/security", `${BASE}/security`, "Security and threat model"], ["/how-it-works", `${BASE}/how-it-works`, "How it works"]] as const) {
+  for (const [path, url, title] of [["/", `${BASE}/`, "PairMyBot: your agent"], ["/security", `${BASE}/security`, "Security and threat model"], ["/how-it-works", `${BASE}/how-it-works`, "How it works"]] as const) {
     const html = await (await w.app.request(path)).text();
     expect(html).toContain('<link rel="icon" href="/favicon.ico" sizes="any">');
     expect(html).toContain('<link rel="icon" type="image/png" href="/assets/favicon.png">');
@@ -223,6 +223,7 @@ test("the privacy and terms pages exist, name the operator and contain no stray 
     expect(footer, file).toContain('<a href="/privacy">Privacy</a>');
     expect(footer, file).toContain('<a href="/terms">Terms</a>');
   }
+  expect(await read("index.html")).toContain("<h1>Let your agent talk to anyone's.</h1>");
   expect(await read("index.html")).toContain("Your agent handles the setup, and both people approve with a one-time email code. Messages are end-to-end encrypted.");
 });
 
