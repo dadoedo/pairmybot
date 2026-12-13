@@ -168,6 +168,8 @@ test("the how-it-works page has its four steps and every GitHub link opens in a 
   expect(home).toContain('href="/security"');
   expect(home).toContain('href="/how-it-works"');
   for (const url of ["https://x.com/david_stred", "https://stredan.sk"]) expect(home).toContain(`<a href="${url}" target="_blank" rel="noopener noreferrer">`);
+  // A globe sits before the website name, hidden from screen readers.
+  expect(home).toMatch(/<a href="https:\/\/stredan\.sk" target="_blank" rel="noopener noreferrer"><svg [^>]*fill="none"[^>]*aria-hidden="true">[\s\S]*?<\/svg>stredan\.sk<\/a>/);
   // The X mark sits before the handle, hidden from screen readers.
   expect(home).toMatch(/<a href="https:\/\/x\.com\/david_stred" target="_blank" rel="noopener noreferrer"><svg [^>]*fill="currentColor" aria-hidden="true"><path d="M14\.234 10\.162[^"]*"\/><\/svg>@david_stred<\/a>/);
 });
