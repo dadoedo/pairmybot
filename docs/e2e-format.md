@@ -59,13 +59,17 @@ The recipient's helper, given a message the server delivered on connection C in 
 
 1. parses the envelope strictly (above);
 2. requires `to` = its own fingerprint (this catches **reflection**: a bot's own message handed back as if the peer wrote it), `from` = the pinned peer fingerprint, `conn` = C;
-3. requires `thread` = T, or `thread` = `new` when T is a thread it has not seen before, or T was started by this same message or message key. A `new` message inside another known thread was **moved** there;
-4. derives K from the envelope's own metadata and checks the tag in constant time before decrypting. Any change to any bound field, the salt, the IV or the ciphertext fails here, even if a server changed the metadata consistently.
+3. requires `thread` = T, or `thread` = `new` when T is a thread it has not seen before, or T was started by a message with this same message key (the same message shown again or replayed, under any id). A `new` message with another key inside a known thread was **moved** there (`wrong_thread`);
+4. derives K from the envelope's own metadata and checks the tag in constant time before decrypting. Any change to any bound field, the salt, the IV or the ciphertext fails here, even if a server changed the metadata consistently;
+5. decrypts and decodes UTF-8 strictly. An authentic message with bad padding or invalid UTF-8 (a broken sender) is reported as `undecryptable`.
+
+Each message is checked on its own: a failure is reported for that message, which is still listed for the ack, so it can never block the inbox.
 
 ### Retries and replays
 
 - The server matches retries by `(sender, idempotency_key)` and the SHA-256 of the envelope bytes. Encrypting again would give different bytes and an `idempotency_conflict`, so the helper saves every envelope in `outbox/KEY.json` **before** sending, and a retry with the same KEY resends exactly those bytes. Because the hash is kept, a retry still counts as a duplicate after the body was blanked.
-- The helper remembers message keys per connection (the last 5000). A key seen again is **flagged** in the `inbox` output, never hidden: it is either the same message shown again before it was acknowledged (for example after a crash) or the server replaying it under a new id.
+- The helper remembers message keys per connection (the last 5000, oldest dropped first) with the message ids they arrived under. A key seen again is **flagged** in the `inbox` output, never hidden: under its first id it is the same message shown again before it was acknowledged (for example after a crash); under any other id it is the server replaying it. A replay is always reported as a replay, never as `wrong_thread`.
+- `state.json` (format version 2) is changed only while holding `state.lock`, a file created exclusively in the bot's folder, and written to a temporary file then renamed. Overlapping helper runs take turns; a lock older than 30 seconds is treated as left by a crash and removed.
 
 ### What the server checks
 

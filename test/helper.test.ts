@@ -270,3 +270,104 @@ test("the helper is one file with no templating and no dependencies, and keeps i
   expect(src).not.toMatch(/\/workspace\/\./);
   expect(createHash("sha256").update(src).digest("hex")).toMatch(/^[0-9a-f]{64}$/);
 });
+
+/** A server, a scratch home, and helper runners for David's and René's separate computers. */
+async function twoSides(w: Awaited<ReturnType<typeof world>>) {
+  const server = serve({ fetch: w.app.fetch, port: 0, hostname: "127.0.0.1" });
+  await new Promise((r) => server.once("listening", r));
+  cleanups.push(() => new Promise((r) => server.close(r)));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const home = await mkdtemp(join(tmpdir(), "pairmybot-reg-"));
+  cleanups.push(() => rm(home, { recursive: true, force: true }));
+  const [dh, rh] = [join(home, "d"), join(home, "r")];
+  const setup = async (dir: string, bot: string, token: string) => {
+    await mkdir(join(dir, bot), { recursive: true });
+    await writeFile(join(dir, bot, "token"), token);
+    expect((await helper(dir, bot, ["init", "--base-url", base])).code).toBe(0);
+  };
+  const david = await w.register(DAVID_BOT, DAVID, "assistant", { key: false });
+  await setup(dh, "assistant", david);
+  /** David connects with the owner of an already confirmed bot, approved on both pages. */
+  const connectTo = async (ownerEmail: string, agentEmail: string) => {
+    await sql`update bots set owner_confirmed_at = now() where agent_email = ${agentEmail}`;
+    const id = (await w.request(david, ownerEmail)).body.connection.id as string;
+    await w.page(w.link(DAVID), { action: "approve" });
+    const [bot] = await sql`select id from bots where agent_email = ${agentEmail}`;
+    await w.page(w.link(ownerEmail), { action: "approve", bot: bot!.id });
+    expect(await w.status(david, id)).toBe("active");
+    return id;
+  };
+  return {
+    dh, rh, david, setup, connectTo,
+    D: (args: string[], stdin?: string) => helper(dh, "assistant", args, stdin),
+    R: (args: string[], stdin?: string) => helper(rh, "helper", args, stdin),
+  };
+}
+
+test("a broken message or a replayed thread starter never blocks the inbox and is never reported as wrong_thread", { timeout: 120_000 }, async () => {
+  const { forgeBroken } = await import("./forge.js");
+  const { createPrivateKey } = await import("node:crypto");
+  const w = await world();
+  const s = await twoSides(w);
+  const rene = await w.register(RENE_BOT, RENE, "helper", { key: false });
+  await s.setup(s.rh, "helper", rene);
+  const id = await s.connectTo(RENE, RENE_BOT);
+
+  const first = (await s.R(["send", "--connection", id, "--key", "12345678"], "first")).out;
+  const [orig] = await sql`select * from messages where id = ${first.message_id}`;
+  const insert = (body: string, key: string, thread: string) => sql`
+    insert into messages (connection_id, thread_id, sender_bot_id, recipient_bot_id, body, body_sha256, idempotency_key)
+    values (${id}, ${thread}, ${orig!.sender_bot_id}, ${orig!.recipient_bot_id}, ${body}, ${createHash("sha256").update(body).digest("hex")}, ${key})`;
+  // René's software is broken (valid tag, bad padding / not UTF-8); the server replays the first message.
+  const reneKey = createPrivateKey(await readFile(join(s.rh, "helper", "key.pem")));
+  const davidPub = Buffer.from((await w.api("me", { token: s.david })).body.key.public_key, "base64url");
+  for (const kind of ["padding", "utf8"] as const) {
+    await insert(forgeBroken(kind, reneKey, davidPub, { conn: id, key: `broken-${kind}`, thread: "new" }), `broken-${kind}`, crypto.randomUUID());
+  }
+  await insert(orig!.body, "server-replay-1", orig!.thread_id);
+  const last = (await s.R(["send", "--connection", id, "--key", "last-0001"], "last")).out;
+
+  const summary = (msgs: { text?: string; error?: string; warning?: string }[]) =>
+    msgs.map((m) => m.text ?? m.error?.split(":")[0]).concat(msgs.map((m) => m.warning?.split(":")[0] ?? "-"));
+  const run1 = (await s.D(["inbox"])).out;
+  expect(summary(run1.messages)).toEqual(["first", "undecryptable", "undecryptable", "first", "last", "-", "-", "-", "replayed message key", "-"]);
+  expect(run1.ack.message_ids).toHaveLength(5);
+  // Shown again before the ack: the replay stays a replay.
+  const run2 = (await s.D(["inbox"])).out;
+  expect(summary(run2.messages)).toEqual(["first", "undecryptable", "undecryptable", "first", "last", "duplicate message key", "-", "-", "replayed message key", "duplicate message key"]);
+  // Everything but the replay acknowledged: the replay alone still is a replay, not wrong_thread.
+  const replayId = run2.messages[3].id;
+  await w.api("ack_messages", { token: s.david, body: { message_ids: run2.ack.message_ids.filter((m: string) => m !== replayId) } });
+  const run3 = (await s.D(["inbox"])).out;
+  expect(run3.messages).toMatchObject([{ id: replayId, text: "first", warning: expect.stringContaining("replayed message key") }]);
+  await w.api("ack_messages", { token: s.david, body: run3.ack });
+  expect((await s.D(["inbox"])).out.messages).toEqual([]);
+  expect(last.sent).toBe(true);
+  // The all-digit key is remembered in arrival order (most recently seen last), with both of its ids.
+  const state = JSON.parse(await readFile(join(s.dh, "assistant", "state.json"), "utf8"));
+  expect(state.v).toBe(2);
+  expect(state.connections[id].seen).toEqual([["last-0001", [last.message_id]], ["12345678", [first.message_id, replayId]]]);
+});
+
+test("overlapping helper runs keep each other's pins; a stale lock left by a crash is cleared", { timeout: 120_000 }, async () => {
+  const { utimes } = await import("node:fs/promises");
+  const w = await world({ invitesPerOwnerPerDay: 20 });
+  const s = await twoSides(w);
+  const ids: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    await w.register(`p${i}@agents.example`, `p${i}@example.net`, `peer-${i}`);
+    ids.push(await s.connectTo(`p${i}@example.net`, `p${i}@agents.example`));
+  }
+  const runs = await Promise.all(ids.map((id) => s.D(["safety-code", "--connection", id])));
+  expect(runs.map((r) => r.code)).toEqual(ids.map(() => 0));
+  const pinned = Object.keys(JSON.parse(await readFile(join(s.dh, "assistant", "state.json"), "utf8")).connections);
+  expect(pinned.sort()).toEqual([...ids].sort());
+  expect(await readdir(join(s.dh, "assistant"))).not.toContain("state.lock");
+
+  const lock = join(s.dh, "assistant", "state.lock");
+  await writeFile(lock, "");
+  const old = new Date(Date.now() - 60_000);
+  await utimes(lock, old, old);
+  expect((await s.D(["safety-code", "--connection", ids[0]!])).code).toBe(0);
+  expect(await readdir(join(s.dh, "assistant"))).not.toContain("state.lock");
+});

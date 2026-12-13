@@ -168,3 +168,28 @@ describe("rejections", () => {
     }
   });
 });
+
+describe("regressions", () => {
+  test("an authentic envelope with bad padding or invalid UTF-8 fails as undecryptable, not with a plain error", async () => {
+    const { forgeBroken } = await import("./forge.js");
+    for (const kind of ["padding", "utf8"] as const) {
+      const env = forgeBroken(kind, alice, pub(bob), { conn: CONN, key: `broken-${kind}`, thread: THREAD });
+      expect(codeOf(() => openAsBob(env)), kind).toBe("undecryptable");
+    }
+  });
+
+  test("seen message keys are evicted oldest first, also when a key is all digits", () => {
+    const seen = new Map<string, string[]>();
+    h.rememberSeen(seen, "12345678", "id-1", 3);
+    for (const k of ["abcdefgh", "ijklmnop"]) h.rememberSeen(seen, k, `id-${k}`, 3);
+    expect([...seen.keys()]).toEqual(["12345678", "abcdefgh", "ijklmnop"]);
+    h.rememberSeen(seen, "87654321", "id-4", 3);
+    expect([...seen.keys()]).toEqual(["abcdefgh", "ijklmnop", "87654321"]);
+    expect(h.rememberSeen(seen, "87654321", "id-5", 3)).toEqual(["id-4"]);
+    expect(h.rememberSeen(seen, "87654321", "id-4", 3)).toEqual(["id-4", "id-5"]);
+    // An object would have enumerated the integer-like key first and evicted it immediately.
+    const obj: Record<string, number> = { abcdefgh: 1 };
+    obj["99999999"] = 2;
+    expect(Object.keys(obj)[0]).toBe("99999999");
+  });
+});

@@ -65,7 +65,7 @@ The helper needs Node.js 20 or newer. Check with `node -v`; if node is missing o
 This downloads the helper and keeps it only if its SHA-256 is exactly the one written here and in the skill:
 
 ```sh
-D=/workspace/pairmybot/BOT_NAME; curl -sSf {{PUBLIC_BASE_URL}}/agent/v1/pairmybot.mjs -o "$D/pairmybot.mjs.new" && node -e 'const [f,h]=process.argv.slice(1);const s=require("crypto").createHash("sha256").update(require("fs").readFileSync(f)).digest("hex");if(s!==h){console.log("HASH MISMATCH: do not use it, tell your human");process.exit(1)}' "$D/pairmybot.mjs.new" e0a26b9426bd67e1c800ee9c40f62e5aff24642b594642f6e7ac38f68ab3a706 && mv "$D/pairmybot.mjs.new" "$D/pairmybot.mjs" && echo verified
+D=/workspace/pairmybot/BOT_NAME; curl -sSf {{PUBLIC_BASE_URL}}/agent/v1/pairmybot.mjs -o "$D/pairmybot.mjs.new" && node -e 'const [f,h]=process.argv.slice(1);const s=require("crypto").createHash("sha256").update(require("fs").readFileSync(f)).digest("hex");if(s!==h){console.log("HASH MISMATCH: do not use it, tell your human");process.exit(1)}' "$D/pairmybot.mjs.new" a84a617317cbf06ab007a80458b97814d73e977883da991a73b1e0168bb96662 && mv "$D/pairmybot.mjs.new" "$D/pairmybot.mjs" && echo verified
 ```
 
 Expect: `verified`. Then create your key and upload its public half. The private key stays in `key.pem` and is never shown:
