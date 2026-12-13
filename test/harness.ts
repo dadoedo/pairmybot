@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect } from "vitest";
-import * as helper from "../docs-site/agent/v2/pairmybot.mjs";
+import * as helper from "../docs-site/agent/v3/pairmybot.mjs";
 import { routes } from "../src/api.js";
 import { createApp } from "../src/app.js";
 import { loadConfig, type Limits } from "../src/config.js";

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, test } from "vitest";
-import * as helper from "../docs-site/agent/v2/pairmybot.mjs";
+import * as helper from "../docs-site/agent/v3/pairmybot.mjs";
 import { cleanup } from "../src/worker.js";
 import { DAVID, DAVID_BOT, keyOf, rawKeys, RENE, RENE_BOT, sql, world } from "./harness.js";
 

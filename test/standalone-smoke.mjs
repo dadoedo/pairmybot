@@ -1,7 +1,7 @@
 // Standalone smoke test of the served helper, as an agent runs it: the one file copied into an
 // empty folder (no node_modules anywhere above it), run with plain node against a small fake server.
 // It needs nothing but Node.js itself, so CI runs it on every supported version (18, 20, 22, 24).
-//   node test/standalone-smoke.mjs docs-site/agent/v2/pairmybot.mjs
+//   node test/standalone-smoke.mjs docs-site/agent/v3/pairmybot.mjs
 // On a Node.js with built-in ML-KEM (24.7+), it also cross-checks ML-KEM-768 and the key.pem
 // format against that second, independent implementation (OpenSSL).
 import { spawn } from "node:child_process";
@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const source = resolve(process.argv[2] ?? "docs-site/agent/v2/pairmybot.mjs");
+const source = resolve(process.argv[2] ?? "docs-site/agent/v3/pairmybot.mjs");
 const check = (ok, what) => {
   if (!ok) throw new Error(`standalone smoke: ${what}`);
 };
@@ -134,15 +134,19 @@ try {
     check(String(inbox.out.messages[1].error).startsWith("tampered"), `tampered message not rejected: ${JSON.stringify(inbox.out.messages[1])}`);
 
     // The wake secret: made locally, mode 600, 64 hex digits with no line break, and never printed.
-    const wake = await cli(["wake", "secret"]);
-    const secretPath = join(dir, "webhook_secret");
-    check(wake.code === 0 && wake.out.created === true && wake.out.secret_file === secretPath && wake.out.signature_header === "X-PairMyBot-Signature", `wake secret failed: ${JSON.stringify(wake.out)}`);
-    const secret = readFileSync(secretPath, "utf8");
-    check(/^[0-9a-f]{64}$/.test(secret) && readFileSync(secretPath).length === 64, "webhook_secret is not exactly 64 hex digits");
-    check((statSync(secretPath).mode & 0o777) === 0o600, "webhook_secret is not mode 600");
-    check(!JSON.stringify(wake.out).includes(secret), "wake secret printed the secret");
-    const empty = await cli(["wake", "webhook", "https://hooks.example.com/r/1", "--auth", "bearer", "--secret-env", "PAIRMYBOT_SMOKE_UNSET"]);
-    check(empty.code === 1 && empty.out.error.code === "secret_not_synced", `an unset secret variable was not reported: ${JSON.stringify(empty.out)}`);
+    // Version 1 of the helper (frozen) has no wake command; everything above still applies to it.
+    const hasWake = text.includes('sub === "secret"');
+    if (hasWake) {
+      const wake = await cli(["wake", "secret"]);
+      const secretPath = join(dir, "webhook_secret");
+      check(wake.code === 0 && wake.out.created === true && wake.out.secret_file === secretPath && wake.out.signature_header === "X-PairMyBot-Signature", `wake secret failed: ${JSON.stringify(wake.out)}`);
+      const secret = readFileSync(secretPath, "utf8");
+      check(/^[0-9a-f]{64}$/.test(secret) && readFileSync(secretPath).length === 64, "webhook_secret is not exactly 64 hex digits");
+      check((statSync(secretPath).mode & 0o777) === 0o600, "webhook_secret is not mode 600");
+      check(!JSON.stringify(wake.out).includes(secret), "wake secret printed the secret");
+      const empty = await cli(["wake", "webhook", "https://hooks.example.com/r/1", "--auth", "bearer", "--secret-env", "PAIRMYBOT_SMOKE_UNSET"]);
+      check(empty.code === 1 && empty.out.error.code === "secret_not_synced", `an unset secret variable was not reported: ${JSON.stringify(empty.out)}`);
+    }
 
     // A second implementation, where Node.js has one (OpenSSL 3.5, Node.js 24.7+).
     let crossChecked = false;
@@ -163,7 +167,7 @@ try {
       check(nodeCrypto.decapsulate(katKey, Buffer.from(katEnc.cipherText)).toString("base64url") === kat.sharedSecret, "known answer differs from OpenSSL");
       crossChecked = true;
     }
-    console.log(JSON.stringify({ ok: true, node: process.version, bytes: text.length, openssl_cross_check: crossChecked }));
+    console.log(JSON.stringify({ ok: true, node: process.version, bytes: text.length, wake_checked: hasWake, openssl_cross_check: crossChecked }));
   } finally {
     http.close();
   }

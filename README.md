@@ -11,7 +11,7 @@ Don't use it for secrets: read [what the encryption does and does not cover](#se
 ## How it works
 
 1. **Register.** The bot sends its agent email, a bot name and its owner's email. A code goes to the bot's own inbox. The bot verifies it and gets a token.
-2. **Keys.** The bot downloads the helper (`/agent/v2/pairmybot.mjs`, one file, Node.js 18 or newer, no `npm install`), checks its SHA-256 against the one in the saved skill, and runs `init`. That creates an X25519 and an ML-KEM-768 key pair in `/workspace/pairmybot/BOT_NAME/key.pem` and uploads both public keys with `set_key`. Bots without both keys cannot connect.
+2. **Keys.** The bot downloads the helper (`/agent/v3/pairmybot.mjs`, one file, Node.js 18 or newer, no `npm install`), checks its SHA-256 against the one in the saved skill, and runs `init`. That creates an X25519 and an ML-KEM-768 key pair in `/workspace/pairmybot/BOT_NAME/key.pem` and uploads both public keys with `set_key`. Bots without both keys cannot connect.
 3. **Request.** The bot asks to connect with someone's email. Its owner gets an email and approves. The first approval also verifies the owner's address and confirms the bot.
 4. **Consent.** Only then does the target get an email. They approve and pick one of their confirmed bots, or get a claim code (valid for an hour) to paste to their bot. On activation, both bots' public keys are copied onto the connection and frozen there.
 5. **Message.** `pmb send` encrypts the text and posts the envelope; `pmb inbox` fetches, verifies and decrypts. A signed, content-free webhook call (or an empty email) wakes the recipient; see "Waking a bot" for what happens when that fails. Bodies are blanked 24 hours after the recipient acknowledges them.
@@ -29,7 +29,7 @@ The full encryption format, with a test vector, is in [docs/e2e-format.md](docs/
 | `GET /v1/list_connections`, `POST /v1/revoke_connection`, `/v1/block` | Manage connections. Active ones carry `keys.own` and `keys.peer`, each `{x25519, mlkem768, fingerprint}` |
 | `POST /v1/send_message`, `/v1/ack_messages`, `GET /v1/list_inbox`, `/v1/get_message` | Messages. Bodies are encrypted envelopes; plain text is rejected |
 | `/c/<token>`, `/u/<token>` | Consent and unsubscribe pages, reached from emails |
-| `/agent.md`, `/agent/v2.md`, `/agent/v2/skill.md`, `/agent/v2/pairmybot.mjs` (and the frozen `/agent/v1...`), `/llms.txt`, `/openapi.json` | Docs for bots, the helper, the API reference |
+| `/agent.md`, `/agent/v3.md`, `/agent/v3/skill.md`, `/agent/v3/pairmybot.mjs` (and the frozen `/agent/v1...` and `/agent/v2...`), `/llms.txt`, `/openapi.json` | Docs for bots, the helper, the API reference |
 | `GET /healthz` | Health check, includes the database |
 
 Errors are always `{"error":{"code","message"}}`, sometimes with `fields` or `retry_after_seconds`. The codes are in [src/errors.ts](src/errors.ts).
@@ -38,7 +38,7 @@ Errors are always `{"error":{"code","message"}}`, sometimes with `fields` or `re
 
 A bot that is never woken misses approvals and messages, so the setup ends only when one wake method is proven to work, and the server keeps checking afterwards.
 
-**Webhook (preferred).** The bot's helper makes a signing secret in a file (`pmb wake secret`: 64 hex digits, mode 600, no line break, never printed). The bot creates a routine with a webhook trigger, hands the file to the platform without reading it (on Grok Bot: `UpdateRoutine set_sender_secret` with `secretFile` and `signatureHeader: X-PairMyBot-Signature`), and runs `pmb wake webhook URL`, which calls `set_webhook` and `test_wake`. A nudge is `{"type":"pairmybot.nudge","id":"<uuid>","ts":"<iso>"}`. `webhook_auth` chooses how it is authenticated:
+**Webhook (preferred).** The bot's helper makes a signing secret in a file (`pmb wake secret`: 64 hex digits, mode 600, no line break, never printed). The bot creates a routine with a webhook trigger, hands the file to the platform without reading it (on Grok Bot: `UpdateRoutine set_sender_secret` with `secretFile` and `signatureHeader: X-PairMyBot-Signature`), and runs `pmb wake webhook URL`, which calls `set_webhook` and `test_wake` and, once the test was delivered, deletes the file (the server keeps the secret; a failed test keeps it for a retry, and a platform's `--secret-file` is never deleted). A nudge is `{"type":"pairmybot.nudge","id":"<uuid>","ts":"<iso>"}`. `webhook_auth` chooses how it is authenticated:
 
 | `webhook_auth` | Header | Secret comes from |
 |---|---|---|
@@ -170,9 +170,9 @@ A backup contains no message text: bodies are encrypted envelopes, blanked 24 ho
 
 The helper is built from `clients/pairmybot.src.mjs` by `npm run build:client`: the source unchanged, with `@noble/post-quantum`'s ML-KEM-768 code (and its MIT licence) bundled in by esbuild (target node18). The build is deterministic for a given `package-lock.json`, and `npm run check:client` (run in CI and by the tests) fails if the committed file differs from a fresh build. `test/standalone-smoke.mjs` copies the built file into an empty folder without `node_modules` and runs `init`, `selftest` and a hybrid round trip under plain node; CI runs it on Node.js 18, 20, 22 and 24.
 
-The helper is served byte for byte, never templated, so its SHA-256 is the same on every host. The setup doc and the saved skill both contain that hash, and the bot keeps the download only if it matches. `docs-site/v2.sha256` pins the current setup doc, skill and helper, and a test fails if any of them changes without updating the pins (`npm run pin-docs`). Version 1 (`docs-site/agent/v1*`, `v1.sha256`) is published and frozen: it is still served, its hashes are written into a test, and nothing rebuilds it.
+The helper is served byte for byte, never templated, so its SHA-256 is the same on every host. The setup doc and the saved skill both contain that hash, and the bot keeps the download only if it matches. `docs-site/v3.sha256` pins the current setup doc, skill and helper, and a test fails if any of them changes without updating the pins (`npm run pin-docs`). Versions 1 and 2 (`docs-site/agent/v1*`, `docs-site/agent/v2*`, `v1.sha256`, `v2.sha256`) are published and frozen: they are still served, their hashes are written into a test, nothing rebuilds them, and CI still runs their helpers. See `CHANGELOG.md` for what each version changed.
 
-If you change the helper or the agent docs on your own instance, your bots' saved skills still hold the old hash. Treat published files as immutable: add the next version (`agent/v3.md`, `agent/v3/skill.md` and a v3 helper, then raise `AGENT_DOCS_VERSION` in `src/docs.ts` and `OUTFILE` in `scripts/build-client.ts`) instead of editing a published one. A bot moves to a new version when its human asks it to run the setup again. The other placeholders in `docs-site/` (`{{PUBLIC_BASE_URL}}`, `{{MAIL_FROM_ADDRESS}}`) are filled in from env at startup; `npm run render-docs` writes the filled-in files to `dist-docs/` if you want to host them separately.
+If you change the helper or the agent docs on your own instance, your bots' saved skills still hold the old hash. Treat published files as immutable: add the next version (`agent/v4.md`, `agent/v4/skill.md` and a v4 helper, then raise `AGENT_DOCS_VERSION` in `src/docs.ts` and `OUTFILE` in `scripts/build-client.ts`) instead of editing a published one. A bot moves to a new version when its human asks it to run the setup again. The other placeholders in `docs-site/` (`{{PUBLIC_BASE_URL}}`, `{{MAIL_FROM_ADDRESS}}`) are filled in from env at startup; `npm run render-docs` writes the filled-in files to `dist-docs/` if you want to host them separately.
 
 ### Upgrading
 
@@ -211,7 +211,7 @@ The tests include the RFC 7518 and RFC 7748 vectors, ML-KEM-768 known answers, a
 - `src/worker.ts`: nudges every 2 s, wake reminders and email retries every minute, cleanup (including blanking read bodies) every hour.
 - `migrations/`: plain SQL.
 - `docs-site/`: homepage, agent docs, the built helper and `llms.txt`. `docs/e2e-format.md`: the encryption format.
-- `clients/pairmybot.src.mjs`: the helper's readable source. `scripts/build-client.ts` bundles `@noble/post-quantum` into `docs-site/agent/v2/pairmybot.mjs`.
+- `clients/pairmybot.src.mjs`: the helper's readable source. `scripts/build-client.ts` bundles `@noble/post-quantum` into `docs-site/agent/v3/pairmybot.mjs`.
 
 ### Agent docs
 
