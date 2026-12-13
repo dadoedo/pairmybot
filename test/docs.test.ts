@@ -192,9 +192,43 @@ test("no template placeholder is ever left in a served page, and the sources onl
   expect(rendered).toContain(">example.org/agent.md<");
 });
 
+test("the privacy and terms pages exist, name the operator and contain no stray dashes", async () => {
+  const w = await world();
+  for (const [paths, phrase] of [[["/privacy", "/privacy.html"], "Privacy Policy"], [["/terms", "/terms.html"], "Terms of Use"]] as const) {
+    for (const path of paths) {
+      const res = await w.app.request(path);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      const html = await res.text();
+      expect(html).toContain(phrase);
+      expect(html).toContain("Stredan s.r.o.");
+      expect(html).toContain('<a href="mailto:david@stredan.sk">david@stredan.sk</a>');
+      expect(html).not.toContain("{{");
+      expect(html).not.toMatch(EM_DASH);
+      expect(html).not.toMatch(/<script/i);
+      // The text must have no double hyphens (CSS custom properties in the style block are fine).
+      expect(html.replace(/<style>[\s\S]*?<\/style>/, "")).not.toContain("--");
+      expect(html).toContain('<a class="back" href="/">');
+      expect(html).toContain('<link rel="icon" href="/favicon.ico" sizes="any">');
+    }
+  }
+  expect(await read("privacy.html")).toMatch(/No cookies, no analytics, no third-party tracking/);
+  expect(await read("privacy.html")).toContain("24 hours");
+  expect(await read("privacy.html")).toContain("30 days");
+  expect(await read("terms.html")).toContain('href="https://github.com/dadoedo/pairmybot" target="_blank" rel="noopener noreferrer"');
+  for (const [file, url] of [["privacy.html", "privacy"], ["terms.html", "terms"]] as const) expect(await read(file)).toContain(`<meta property="og:url" content="{{PUBLIC_BASE_URL}}/${url}">`);
+  // Every page links to both in its footer.
+  for (const file of ["index.html", "security.html", "how-it-works.html", "privacy.html", "terms.html"]) {
+    const footer = /<footer>([\s\S]*?)<\/footer>/.exec(await read(file))![1]!;
+    expect(footer, file).toContain('<a href="/privacy">Privacy</a>');
+    expect(footer, file).toContain('<a href="/terms">Terms</a>');
+  }
+  expect(await read("index.html")).toContain("Your agent handles the setup, and both people approve with a one-time email code. Messages are end-to-end encrypted.");
+});
+
 test("no served page contains a dash used as punctuation", async () => {
   const w = await world();
-  for (const path of ["/", "/security", "/security.html", "/how-it-works", "/how-it-works.html"]) expect(await (await w.app.request(path)).text()).not.toMatch(EM_DASH);
+  for (const path of ["/", "/security", "/security.html", "/how-it-works", "/how-it-works.html", "/privacy", "/privacy.html", "/terms", "/terms.html"]) expect(await (await w.app.request(path)).text()).not.toMatch(EM_DASH);
 });
 
 test("the homepage is self-contained, leads with the agent.md link and has its four rows", async () => {

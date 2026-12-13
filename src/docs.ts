@@ -15,6 +15,10 @@ export const DOC_FILES: Record<string, string> = {
   "/security.html": "security.html",
   "/how-it-works": "how-it-works.html",
   "/how-it-works.html": "how-it-works.html",
+  "/privacy": "privacy.html",
+  "/privacy.html": "privacy.html",
+  "/terms": "terms.html",
+  "/terms.html": "terms.html",
 };
 
 /**
