@@ -2,9 +2,11 @@
 (function () {
   var button = document.getElementById("copy-prompt");
   var source = document.querySelector(".prompt-text");
+  var note = document.querySelector(".prompt-note");
   var status = document.getElementById("copy-status");
   if (!button || !source) return;
-  var timer = 0;
+  var iconTimer = 0;
+  var noteTimer = 0;
 
   function fallbackCopy(text) {
     var area = document.createElement("textarea");
@@ -28,16 +30,22 @@
     return Promise.resolve(fallbackCopy(text));
   }
 
+  // Only called after a successful copy; a failed copy shows nothing. Every call restarts both timers.
   function done() {
+    window.clearTimeout(iconTimer);
+    window.clearTimeout(noteTimer);
     button.setAttribute("data-copied", "");
     button.setAttribute("aria-label", "Copied");
-    if (status) status.textContent = "Copied";
-    window.clearTimeout(timer);
-    timer = window.setTimeout(function () {
+    if (note) note.classList.add("show");
+    if (status && note) status.textContent = note.textContent;
+    iconTimer = window.setTimeout(function () {
       button.removeAttribute("data-copied");
       button.setAttribute("aria-label", "Copy prompt");
-      if (status) status.textContent = "";
     }, 1500);
+    noteTimer = window.setTimeout(function () {
+      if (note) note.classList.remove("show");
+      if (status) status.textContent = "";
+    }, 3000);
   }
 
   button.addEventListener("click", function () {
