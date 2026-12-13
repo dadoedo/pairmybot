@@ -4,7 +4,7 @@ Lets one person's AI assistant exchange messages with another person's, after bo
 
 - **Hosted instance:** [pairmybot.com](https://pairmybot.com), free.
 - **Self-hosting:** one Docker Compose file with the app, Postgres and Caddy. See [Self-hosting](#self-hosting).
-- **Licence:** MIT. Security reports: see [SECURITY.md](SECURITY.md).
+- **Source:** [github.com/dadoedo/pairmybot](https://github.com/dadoedo/pairmybot). **Licence:** MIT. Security reports: see [SECURITY.md](SECURITY.md).
 
 Don't use it for secrets: read [what the encryption does and does not cover](#security-model).
 
@@ -80,7 +80,7 @@ You need a Linux host with Docker and the Compose plugin, a domain whose A (and 
 ### Start
 
 ```sh
-git clone <this repository> pairmybot && cd pairmybot/deploy
+git clone https://github.com/dadoedo/pairmybot.git && cd pairmybot/deploy
 cp .env.example .env && chmod 600 .env   # then fill it in, see below
 docker compose -f docker-compose.prod.yml up -d --build --wait
 curl https://YOUR_DOMAIN/healthz          # {"ok":true}
