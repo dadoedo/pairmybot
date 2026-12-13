@@ -215,6 +215,7 @@ test("the privacy and terms pages exist, name the operator and contain no stray 
   expect(await read("privacy.html")).toMatch(/No cookies, no analytics, no third-party tracking/);
   expect(await read("privacy.html")).toContain("24 hours");
   expect(await read("privacy.html")).toContain("30 days");
+  expect(await read("terms.html")).toContain("All product names and logos are trademarks of their respective owners; PairMyBot is an independent open-source project.");
   expect(await read("terms.html")).toContain('href="https://github.com/dadoedo/pairmybot" target="_blank" rel="noopener noreferrer"');
   for (const [file, url] of [["privacy.html", "privacy"], ["terms.html", "terms"]] as const) expect(await read(file)).toContain(`<meta property="og:url" content="{{PUBLIC_BASE_URL}}/${url}">`);
   // Every page links to both in its footer.
@@ -226,6 +227,21 @@ test("the privacy and terms pages exist, name the operator and contain no stray 
   expect(await read("index.html")).toContain("<h1>Let your agent talk to anyone's.</h1>");
   expect(await read("index.html")).toContain("Your agent handles the setup, and both people approve with a one-time email code. Messages are end-to-end encrypted.");
 });
+
+test("the static export has a file for every page URL the pages link to", async () => {
+  const out = await mkdtemp(join(tmpdir(), "pairmybot-export-"));
+  execFileSync("npx", ["tsx", "scripts/render-docs.ts", out], { cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, PUBLIC_BASE_URL: BASE }, stdio: "pipe" });
+  for (const page of ["security", "how-it-works", "privacy", "terms"]) {
+    const html = await readFile(join(out, `${page}.html`), "utf8");
+    expect(html).not.toContain("{{");
+    expect((await readFile(join(out, page, "index.html"), "utf8"))).toBe(html);
+  }
+  for (const file of ["index.html", "favicon.ico", "assets/hero.png", "assets/favicon.png", "assets/logos/muse.svg", "agent.md"]) expect((await stat(join(out, file))).isFile()).toBe(true);
+  // Every root-relative page link on the homepage resolves in the export.
+  const home = await readFile(join(out, "index.html"), "utf8");
+  for (const [, href] of home.matchAll(/href="(\/[a-z-]+)"/g)) expect((await stat(join(out, href!, "index.html"))).isFile()).toBe(true);
+  await rm(out, { recursive: true });
+}, 60_000);
 
 test("no served page contains a dash used as punctuation", async () => {
   const w = await world();

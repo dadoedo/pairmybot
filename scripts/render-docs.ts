@@ -8,10 +8,16 @@ import { DOC_FILES, ASSET_DIR, DOCS_DIR, FAVICON_FILE, RAW_FILES, assetFiles, re
 
 const cfg = loadConfig({ DATABASE_URL: "unused", ...process.env });
 const out = process.argv[2] ?? "dist-docs";
-for (const file of Object.values(DOC_FILES)) {
-  const path = join(out, file);
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, await renderDoc(file, cfg));
+for (const [urlPath, file] of Object.entries(DOC_FILES)) {
+  const html = await renderDoc(file, cfg);
+  await mkdir(dirname(join(out, file)), { recursive: true });
+  await writeFile(join(out, file), html);
+  // The pages link to /security and friends. A file and a folder cannot share a name, so besides security.html
+  // also write security/index.html: static hosts serve one of the two for the extensionless URL.
+  if (file.endsWith(".html") && urlPath !== "/" && !urlPath.includes(".")) {
+    await mkdir(join(out, urlPath), { recursive: true });
+    await writeFile(join(out, urlPath, "index.html"), html);
+  }
 }
 for (const file of Object.values(RAW_FILES)) {
   await mkdir(dirname(join(out, file)), { recursive: true });
