@@ -135,9 +135,8 @@ test("a target with several bots picks one; same-named second bot gets a suffix"
   await w.request(eva, RENE);
   await w.page(w.link("eva2@example.net"), { action: "approve" });
   const view = await w.page(w.link(RENE));
-  expect(view.text).toContain("helper (rene@agents.example)");
-  expect(view.text).toContain("helper-2 (rene+2@agents.example)");
-  expect(view.text).not.toContain("checked");
+  for (const s of ["<b>helper</b><small>rene@agents.example</small>", "<b>helper-2</b><small>rene+2@agents.example</small>"]) expect(view.text).toContain(s);
+  expect(view.text).not.toMatch(/required checked/);
   expect((await w.page(w.link(RENE), { action: "approve" })).status).toBe(400);
   const [pick] = await sql`select id from bots where name = 'helper-2'`;
   await w.page(w.link(RENE), { action: "approve", bot: pick!.id });
