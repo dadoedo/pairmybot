@@ -11,8 +11,20 @@ export async function retryConsentEmails(ctx: Ctx): Promise<void> {
   for (const { id } of due) await notifyConsent(ctx, id).catch((err) => logError("consent-email", err));
 }
 
-export async function cleanup(ctx: Ctx): Promise<void> {
+/** Read messages need no stored copy: the envelope is blanked 24 hours after the ack. Rows stay, the rate limits count them. */
+export const BLANK_AFTER_ACK_HOURS = 24;
+
+export async function blankAckedBodies(ctx: Ctx, now: Date = new Date()): Promise<number> {
+  const res = await ctx.sql`update messages set body = '', body_blanked_at = ${now}
+    where acked_at is not null and body_blanked_at is null
+      and acked_at <= ${now}::timestamptz - make_interval(hours => ${BLANK_AFTER_ACK_HOURS})`;
+  return res.count;
+}
+
+/** `now` is injectable for tests; it only drives the blanking, the rest uses the database clock. */
+export async function cleanup(ctx: Ctx, now: Date = new Date()): Promise<void> {
   const { sql, cfg } = ctx;
+  await blankAckedBodies(ctx, now);
   await sql`delete from messages where created_at < now() - make_interval(days => ${cfg.messageRetentionDays})`;
   await sql`update connections set status = 'expired', closed_at = now(), claim_code_hash = null
     where status in ${sql(PENDING)} and expires_at < now()`;

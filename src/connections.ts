@@ -1,6 +1,7 @@
 import { logEvent, type Ctx } from "./context.js";
 import { hashCode, randomCode, randomPhrase } from "./crypto.js";
 import type { Q } from "./db.js";
+import { isValidPublicKey, keyInfo } from "./e2e.js";
 import { inboxKey } from "./emailaddr.js";
 import { isSuppressed, sendRequesterConsent, sendTargetConsent } from "./emails.js";
 import { ApiError } from "./errors.js";
@@ -22,9 +23,13 @@ export async function loadConnection(q: Q, id: string, lock = false): Promise<Co
   return row;
 }
 
-/** What a bot sees. pending_claim is folded into pending_target so the requester can't tell whether the target has a bot. */
+/**
+ * What a bot sees. pending_claim is folded into pending_target so the requester can't tell whether the target has a bot.
+ * `keys` are the two public keys frozen at activation: the helper checks `own` against its key.pem and pins `peer`.
+ */
 export function publicConnection(c: ConnectionRow, botId: string) {
   const outgoing = c.requester_bot_id === botId;
+  const [own, peer] = outgoing ? [c.requester_public_key, c.target_public_key] : [c.target_public_key, c.requester_public_key];
   return {
     id: c.id,
     status: c.status === "pending_claim" ? ("pending_target" as const) : c.status,
@@ -35,6 +40,7 @@ export function publicConnection(c: ConnectionRow, botId: string) {
     purpose: c.purpose,
     created_at: c.created_at.toISOString(),
     activated_at: c.activated_at?.toISOString() ?? null,
+    keys: own && peer ? { own: keyInfo(own), peer: keyInfo(peer) } : null,
   };
 }
 
@@ -57,6 +63,7 @@ export async function requestConnection(
 ) {
   const { cfg, sql } = ctx;
   const target = input.owner_email;
+  if (!bot.public_key) throw new ApiError("key_required");
   // The owner's exact address only: an alias of the same mailbox is a separate account with its own consent.
   if (target === bot.owner_email || inboxKey(target) === inboxKey(bot.agent_email)) throw new ApiError("cannot_connect_to_self");
 
@@ -183,11 +190,14 @@ export async function approveAsRequester(ctx: Ctx, tx: Q, c: ConnectionRow): Pro
   return "ok";
 }
 
-export interface PickableBot { id: string; name: string; agent_email: string }
+export interface PickableBot { id: string; name: string; agent_email: string; has_key: boolean }
 
-/** Only bots their owner already confirmed. Others may be impostors and have to use a claim code. */
+/**
+ * Only bots their owner already confirmed. Others may be impostors and have to use a claim code.
+ * Bots without a public key are returned too, so the page can say why they cannot be picked.
+ */
 export const pickableBots = (q: Q, ownerEmail: string) => q<PickableBot[]>`
-  select b.id, b.name, b.agent_email from bots b join accounts a on a.id = b.account_id
+  select b.id, b.name, b.agent_email, b.public_key is not null as has_key from bots b join accounts a on a.id = b.account_id
   where a.email = ${ownerEmail} and b.status = 'active' and b.owner_confirmed_at is not null order by b.created_at`;
 
 export async function issueClaimCode(ctx: Ctx, tx: Q, c: ConnectionRow): Promise<string> {
@@ -206,12 +216,18 @@ export async function activate(ctx: Ctx, tx: Q, c: ConnectionRow, targetBotId: s
     select id from connections where status = 'active'
       and ((requester_bot_id = ${c.requester_bot_id} and target_bot_id = ${targetBotId})
         or (requester_bot_id = ${targetBotId} and target_bot_id = ${c.requester_bot_id}))`;
-  if (existing || c.requester_bot_status !== "active" || (await isBlocked(tx, c, targetBotId))) {
+  // Lock both bots, so a key cannot be replaced between reading it here and freezing it on the connection.
+  const keys = await tx<{ id: string; public_key: string | null }[]>`
+    select id, public_key from bots where id in (${c.requester_bot_id}, ${targetBotId}) order by id for share`;
+  const keyOf = (id: string) => keys.find((k) => k.id === id)?.public_key ?? null;
+  const missingKey = !keyOf(c.requester_bot_id) || !keyOf(targetBotId);
+  if (existing || missingKey || c.requester_bot_status !== "active" || (await isBlocked(tx, c, targetBotId))) {
     await tx`update connections set status = 'cancelled', closed_at = now(), claim_code_hash = null where id = ${c.id}`;
     return existing?.id ?? null;
   }
   await tx`update connections set status = 'active', target_bot_id = ${targetBotId}, activated_at = now(), claim_code_hash = null,
-      target_approved_at = coalesce(target_approved_at, now()), target_seen_at = ${claimedByBot ? tx`now()` : null}
+      target_approved_at = coalesce(target_approved_at, now()), target_seen_at = ${claimedByBot ? tx`now()` : null},
+      requester_public_key = ${keyOf(c.requester_bot_id)}, target_public_key = ${keyOf(targetBotId)}
     where id = ${c.id}`;
   await enqueueNudge(ctx.cfg, tx, c.requester_bot_id);
   if (!claimedByBot) await enqueueNudge(ctx.cfg, tx, targetBotId);
@@ -221,6 +237,7 @@ export async function activate(ctx: Ctx, tx: Q, c: ConnectionRow, targetBotId: s
 export async function claimInvite(ctx: Ctx, bot: BotRow, code: string) {
   const { cfg, sql } = ctx;
   await hit(sql, `claim:${bot.id}`, cfg.limits.claimsPerBotPerHour, HOUR);
+  if (!bot.public_key) throw new ApiError("key_required");
   const id = await sql.begin(async (tx) => {
     const [found] = await tx<{ id: string }[]>`
       select id from connections where claim_code_hash = ${hashCode(cfg.encryptionKey, code)} and status = 'pending_claim'
@@ -284,15 +301,40 @@ export async function blockFromBot(ctx: Ctx, bot: BotRow, input: { connection_id
   return { connection: publicConnection((await loadConnection(ctx.sql, input.connection_id))!, bot.id) };
 }
 
+/** Closes every live connection of a bot: active ones become revoked, pending ones cancelled. Returns how many. */
+async function closeAllOf(tx: Q, botId: string): Promise<number> {
+  const res = await tx`update connections set status = case when status = 'active' then 'revoked' else 'cancelled' end,
+      closed_at = now(), claim_code_hash = null
+    where (requester_bot_id = ${botId} or target_bot_id = ${botId}) and status in ${tx(LIVE)}`;
+  return res.count;
+}
+
 /** Owner action: kills the token and all connections. A bot that was never confirmed is blocked for good. */
 export async function disableBot(tx: Q, botId: string): Promise<void> {
   await tx`update bots set status = case when owner_confirmed_at is null then 'blocked' else 'disabled' end,
       owner_confirmed_at = null, token_hash = null, webhook_url = null, webhook_secret_enc = null, email_wake = false
     where id = ${botId} and status = 'active'`;
   await tx`delete from nudges where bot_id = ${botId}`;
-  await tx`update connections set status = case when status = 'active' then 'revoked' else 'cancelled' end,
-      closed_at = now(), claim_code_hash = null
-    where (requester_bot_id = ${botId} or target_bot_id = ${botId}) and status in ${tx(LIVE)}`;
+  await closeAllOf(tx, botId);
+}
+
+/**
+ * Uploads the bot's public key. The same key again is a no-op. A different key needs `replace`, and
+ * then closes all of the bot's connections: the humans approve again, and new connections get the new key.
+ */
+export async function setKey(ctx: Ctx, bot: BotRow, input: { public_key: string; replace: boolean }) {
+  if (!isValidPublicKey(input.public_key)) throw new ApiError("invalid_request", { fields: ["public_key"] });
+  return ctx.sql.begin(async (tx) => {
+    const [row] = await tx<{ public_key: string | null }[]>`
+      select public_key from bots where id = ${bot.id} and status = 'active' for update`;
+    if (!row) throw new ApiError("unauthorized");
+    const result = (replaced: boolean, closed: number) => ({ key: keyInfo(input.public_key), replaced, closed_connections: closed });
+    if (row.public_key === input.public_key) return result(false, 0);
+    if (row.public_key && !input.replace) throw new ApiError("key_exists");
+    const closed = row.public_key ? await closeAllOf(tx, bot.id) : 0;
+    await tx`update bots set public_key = ${input.public_key}, key_set_at = now() where id = ${bot.id}`;
+    return result(row.public_key !== null, closed);
+  });
 }
 
 export async function listConnections(ctx: Ctx, bot: BotRow, input: { status?: "pending" | "active" | "closed" }) {

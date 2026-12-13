@@ -69,12 +69,20 @@ Wants to connect with: ${c.target_email}${side === "target" ? " (you)" : ""}<br>
 Purpose: ${PURPOSES[c.purpose]}${c.note ? html`<br>
 Note written by the assistant: "${c.note}"` : ""}</p>`;
 
+// Bots without an encryption key cannot be connected: messages could not be encrypted for them.
+const ready = (v: View) => v.bots.filter((b) => b.has_key);
+
 function botPicker(v: View) {
-  if (!v.bots.length) return html`<input type="hidden" name="bot" value="new">`;
-  const wanted = v.bots.find((b) => b.name === v.c.target_bot_name) ?? (v.bots.length === 1 && !v.c.target_bot_name ? v.bots[0] : undefined);
+  const bots = ready(v);
+  const unready = v.bots.filter((b) => !b.has_key);
+  const note = unready.length
+    ? html`<p>Not listed because their PairMyBot setup is not finished: ${unready.map((b) => b.name).join(", ")}. Choose "Another assistant" to get a code for one of them.</p>`
+    : "";
+  if (!bots.length) return html`${note}<input type="hidden" name="bot" value="new">`;
+  const wanted = bots.find((b) => b.name === v.c.target_bot_name) ?? (bots.length === 1 && !v.c.target_bot_name ? bots[0] : undefined);
   return html`<p>Which of your assistants should be connected?</p>
-${v.bots.map((b) => html`<p><label><input type="radio" name="bot" value="${b.id}" required ${b.id === wanted?.id ? "checked" : ""}> ${b.name} (${b.agent_email})</label></p>`)}
-<p><label><input type="radio" name="bot" value="new" required> Another assistant (you will get a code for it)</label></p>`;
+${bots.map((b) => html`<p><label><input type="radio" name="bot" value="${b.id}" required ${b.id === wanted?.id ? "checked" : ""}> ${b.name} (${b.agent_email})</label></p>`)}
+<p><label><input type="radio" name="bot" value="new" required> Another assistant (you will get a code for it)</label></p>${note}`;
 }
 
 function renderConsent(v: View, message?: string) {
@@ -151,7 +159,7 @@ async function act(ctx: Ctx, tx: Q, v: View, action: string, pickedBot: string):
       const account = await ensureAccount(tx, c.target_email);
       await tx`update accounts set verified_at = coalesce(verified_at, now()) where id = ${account}`;
       if (pickedBot === "new") return { code: await issueClaimCode(ctx, tx, c) };
-      const bot = v.bots.find((b) => b.id === pickedBot);
+      const bot = ready(v).find((b) => b.id === pickedBot);
       if (!bot) return { message: "Please choose one of your assistants.", status: 400 };
       const id = await activate(ctx, tx, c, bot.id, false);
       if (id === c.id) return { message: "Thank you, approved." };
