@@ -249,7 +249,13 @@ test("the homepage has a copyable setup prompt whose script is a same-origin fil
   const w = await world();
   const source = await read("index.html");
   expect(source).toContain('<code class="prompt-text">Set up {{PUBLIC_HOST}} for me</code>');
-  expect(source).toMatch(/<button type="button" class="prompt-pill" id="copy-prompt" aria-label="Copy prompt">/);
+  // A plain typographic line: no pill, no fill, no box around it.
+  const promptCss = /\.prompt-line \{[^}]*\}/.exec(source)![0];
+  expect(promptCss).toContain("border-radius: 0");
+  expect(promptCss).toContain("background: none");
+  expect(promptCss).not.toMatch(/999px|box-shadow: [^n]/);
+  expect(source).not.toMatch(/prompt-pill|\.prompt-icon \{[^}]*(border-radius|background|border:)/);
+  expect(source).toMatch(/<button type="button" class="prompt-line" id="copy-prompt" aria-label="Copy prompt">/);
   const home = await (await w.app.request("/")).text();
   expect(home).toContain(`<code class="prompt-text">Set up ${new URL(BASE).host} for me</code>`);
   expect(home).not.toContain("{{");
