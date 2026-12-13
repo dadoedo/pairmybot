@@ -80,14 +80,19 @@ test("the homepage states the threat model accurately and keeps the secrets warn
 });
 
 test("the homepage is self-contained, leads with the agent.md link and has its four sections", async () => {
+  const w = await world();
   const home = await read("index.html");
   // The agent link comes before the hero visual.
   const agentLink = home.indexOf('href="{{PUBLIC_BASE_URL}}/agent.md"');
   expect(agentLink).toBeGreaterThan(-1);
   expect(agentLink).toBeLessThan(home.indexOf('class="stage"'));
   expect(home).toContain('href="https://github.com/dadoedo/pairmybot"');
-  // The CSP allows one inline style block and nothing else: no script, no images, no remote resources.
-  expect(home).not.toMatch(/<script|<img|<link|<iframe|url\(|@import|data:/i);
+  // The CSP allows one inline style block and our own images: no script, no remote resources.
+  expect(home).not.toMatch(/<script|<link|<iframe|url\(|@import|data:/i);
+  const imgs = [...home.matchAll(/<img\b[^>]*>/g)].map((m) => m[0]);
+  expect(imgs).toHaveLength(5);
+  const logos = imgs.map((tag) => /\ssrc="([^"]*)"/.exec(tag)![1]!);
+  for (const src of logos) expect(src).toMatch(/^\/assets\/logos\/[a-z0-9-]+\.(png|svg)$/);
   expect(home.match(/<style/g)).toHaveLength(1);
   const remote = [...home.matchAll(/https?:\/\/[^\s"'<)]+/g)].map((m) => m[0]);
   expect(remote.length).toBeGreaterThan(0);
@@ -100,6 +105,25 @@ test("the homepage is self-contained, leads with the agent.md link and has its f
   for (const name of ["Grok Bot", "OpenClaw", "Claude Code", "Hermes Agent", "Muse"]) expect(home).toContain(`<b>${name}`);
   expect(home).toContain("Any agent with Node &amp; HTTPS");
   expect(home).toContain("Listing shows compatibility, not endorsement.");
+  // Every logo the page references exists and is served byte for byte with the right type; nothing else under /assets is reachable.
+  const types: Record<string, string> = { png: "image/png", svg: "image/svg+xml" };
+  const onDisk = await readdir(new URL("assets/logos/", DOCS_DIR));
+  for (const src of logos) {
+    const name = src.split("/").pop()!;
+    expect(onDisk).toContain(name);
+    const res = await w.app.request(src);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe(types[name.split(".").pop()!]);
+    expect(res.headers.get("cache-control")).toBe("public, max-age=86400");
+    expect(Buffer.from(await res.arrayBuffer()).equals(await readFile(new URL(`assets/logos/${name}`, DOCS_DIR)))).toBe(true);
+  }
+  for (const path of ["/assets/logos/nope.png", "/assets/logos/..%2f..%2fpackage.json", "/assets/logos/%2e%2e/index.html", "/assets/logos/../../package.json", "/assets/logos/", "/assets/logos", "/assets/agent.md"]) {
+    expect((await w.app.request(path)).status).toBe(404);
+  }
+  const csp = (await w.app.request("/")).headers.get("content-security-policy")!;
+  expect(csp).toContain("default-src 'none'");
+  expect(csp).toContain("img-src 'self'");
+  expect(csp).not.toMatch(/script-src|connect-src|img-src [^;]*(https?:|data:|\*)/);
 });
 
 test("agent.md saves the skill before the routine can fire, and every token path is per bot", async () => {
