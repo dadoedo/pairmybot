@@ -1,6 +1,6 @@
 # Placeholder host: it must match PUBLIC_BASE_URL.
 # Don't add access logging here: /c/ and /u/ URLs are capabilities.
-bot.stredan.sk {
+pairmybot.com {
 	encode zstd gzip
-	reverse_proxy botconnect-app:3000
+	reverse_proxy pairmybot-app:3000
 }

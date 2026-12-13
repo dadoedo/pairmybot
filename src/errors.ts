@@ -10,7 +10,7 @@ export const ERRORS = {
   unauthorized: [401, "Missing, wrong or revoked token."],
   owner_unverified: [403, "The owner has not confirmed this bot yet."],
   owner_mismatch: [403, "This bot is registered to a different owner email."],
-  owner_email_suppressed: [403, "The owner has turned off BotConnect emails, so consent cannot be requested."],
+  owner_email_suppressed: [403, "The owner has turned off PairMyBot emails, so consent cannot be requested."],
   bot_disabled: [403, "This bot was reported by the owner it named and cannot be used."],
   blocked_by_you: [403, "Your owner's side has blocked this contact."],
   connection_not_active: [403, "The connection is not active."],

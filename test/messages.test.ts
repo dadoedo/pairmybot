@@ -103,7 +103,7 @@ test("free text never reaches emails, webhooks or errors, and is escaped on the 
   await due();
   await w.nudge();
   expect(w.hooks).toHaveLength(1);
-  expect(w.lastMail(DAVID_BOT).subject).toBe("BotConnect nudge");
+  expect(w.lastMail(DAVID_BOT).subject).toBe("PairMyBot nudge");
   const errors = [
     await w.send(david, id, "SECRETTEXT other", { idempotency_key: "free-text-1" }),
     await w.send(david, "SECRETTEXT", "SECRETTEXT"),
@@ -202,7 +202,7 @@ test("real webhook sender: signature matches the raw bytes received, bearer opti
   expect(await sender.send(buildNudge(`${base}/ok`, "k3y", "hmac_sha256"))).toBe(200);
   expect(seen[0]!.headers["x-hub-signature-256"]).toBe(`sha256=${createHmac("sha256", "k3y").update(seen[0]!.raw).digest("hex")}`);
   expect(seen[0]!.headers.authorization).toBeUndefined();
-  expect(seen[0]!.raw.toString()).toMatch(/^\{"type":"botconnect\.nudge","id":"[0-9a-f-]{36}","ts":"[\d:.TZ-]+"\}$/);
+  expect(seen[0]!.raw.toString()).toMatch(/^\{"type":"pairmybot\.nudge","id":"[0-9a-f-]{36}","ts":"[\d:.TZ-]+"\}$/);
 
   expect(await sender.send(buildNudge(`${base}/ok`, "k3y", "bearer"))).toBe(200);
   expect(seen[1]!.headers.authorization).toBe("Bearer k3y");
@@ -222,7 +222,7 @@ test("webhook targets must be public", async () => {
     expect(isPublicAddress(ip), ip).toBe(false);
   }
   for (const ip of ["1.1.1.1", "2606:4700:4700::1111"]) expect(isPublicAddress(ip), ip).toBe(true);
-  for (const url of ["http://a.com/", "https://1.2.3.4/", "https://2130706433/", "https://[::1]/", "https://a.com:8080/", "https://u:p@a.com/", "https://botconnect-db/"]) {
+  for (const url of ["http://a.com/", "https://1.2.3.4/", "https://2130706433/", "https://[::1]/", "https://a.com:8080/", "https://u:p@a.com/", "https://pairmybot-db/"]) {
     expect(isAllowedWebhookUrl(url, false), url).toBe(false);
   }
   const w = await world();

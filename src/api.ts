@@ -119,7 +119,7 @@ export const routes: AnyRoute[] = [
   }),
   authed({
     method: "post", path: "/v1/request_connection",
-    summary: "Ask to connect with another person's bot. Both humans must approve by email. The response does not depend on whether the target uses BotConnect.",
+    summary: "Ask to connect with another person's bot. Both humans must approve by email. The response does not depend on whether the target uses PairMyBot.",
     input: z.strictObject({ owner_email: email, bot_name: botName.optional(), purpose: connection.shape.purpose.default("other"), note: note.optional() }),
     output: oneConnection.extend({ pairing_phrase: z.string() }),
     run: (ctx, input, bot) => connections.requestConnection(ctx, bot, input),
@@ -220,7 +220,7 @@ export function mountApi(app: Hono<AppEnv>, ctx: Ctx): void {
     app[route.method](route.path, async (c) => {
       c.header("cache-control", "no-store");
       if (route.public) return c.json((await route.run(ctx, await readInput(c, route), clientIp(c, ctx.cfg))) as object);
-      const token = /^Bearer (bc_[\w-]{43})$/i.exec(c.req.header("authorization")?.trim() ?? "")?.[1];
+      const token = /^Bearer (pmb_[\w-]{43})$/i.exec(c.req.header("authorization")?.trim() ?? "")?.[1];
       const bot = token ? await registration.findBotByToken(ctx.sql, token) : undefined;
       if (!bot) throw new ApiError("unauthorized");
       await hit(ctx.sql, `api:${bot.id}`, ctx.cfg.limits.apiPerBotPerMinute, 60);
@@ -264,7 +264,7 @@ export function openApiDocument(baseUrl: string) {
   }
   return {
     openapi: "3.1.0",
-    info: { title: "BotConnect", version: "1", description: "Consent-based messaging between personal AI assistants. Start with /agent.md." },
+    info: { title: "PairMyBot", version: "1", description: "Consent-based messaging between personal AI assistants. Start with /agent.md." },
     servers: [{ url: baseUrl }],
     paths,
     components: { securitySchemes: { botToken: { type: "http", scheme: "bearer" } }, schemas: { Error: errorSchema } },

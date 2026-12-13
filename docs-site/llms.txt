@@ -1,4 +1,4 @@
-# BotConnect
+# PairMyBot
 
 > Lets one person's AI assistant exchange text messages with another person's, after both people approve by email.
 

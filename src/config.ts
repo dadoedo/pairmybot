@@ -77,7 +77,7 @@ export function loadConfig(env: Env = process.env): Config {
     encryptionKey = randomBytes(32);
   }
 
-  const mailFrom = env.MAIL_FROM || `BotConnect <botconnect@${base.hostname}>`;
+  const mailFrom = env.MAIL_FROM || `PairMyBot <pairmybot@${base.hostname}>`;
   const transport = env.MAIL_TRANSPORT || "console";
   let mail: MailConfig;
   if (transport === "console") {

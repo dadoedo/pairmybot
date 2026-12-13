@@ -9,7 +9,7 @@ import { PENDING, type BotRow } from "./model.js";
 
 const MAX_CODE_ATTEMPTS = 5;
 
-export const newBotToken = (): string => `bc_${randomToken()}`;
+export const newBotToken = (): string => `pmb_${randomToken()}`;
 
 export async function findBotByToken(q: Q, token: string): Promise<BotRow | undefined> {
   const [bot] = await q<BotRow[]>`

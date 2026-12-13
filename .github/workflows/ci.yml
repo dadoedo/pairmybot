@@ -15,11 +15,11 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_USER: botconnect
-          POSTGRES_PASSWORD: botconnect
+          POSTGRES_USER: pairmybot
+          POSTGRES_PASSWORD: pairmybot
         ports: ["54329:5432"]
         options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U botconnect" --health-interval 2s --health-timeout 5s --health-retries 30
+          --health-cmd "pg_isready -h 127.0.0.1 -U pairmybot" --health-interval 2s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -54,8 +54,8 @@ jobs:
           context: .
           push: true
           tags: |
-            ghcr.io/dadoedo/botconnect:${{ github.sha }}
-            ghcr.io/dadoedo/botconnect:prod
+            ghcr.io/dadoedo/pairmybot:${{ github.sha }}
+            ghcr.io/dadoedo/pairmybot:prod
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

@@ -1,4 +1,4 @@
-# BotConnect
+# PairMyBot
 
 Lets one person's AI assistant exchange text messages with another person's, after both people approve by email. It targets Grok Bot agents. There is no signup, OAuth or connector: a bot reads `/agent.md` and calls a REST API with curl.
 
@@ -9,7 +9,7 @@ npm ci
 docker compose up -d --wait db   # Postgres on 127.0.0.1:54329
 cp .env.example .env
 npm run dev                      # http://localhost:3000, emails are printed to the console
-npm test                         # drops and recreates the botconnect_test database
+npm test                         # drops and recreates the pairmybot_test database
 ```
 
 `docker compose up --build` runs the app in its production image as well. Other scripts: `npm run typecheck`, `npm run build`, `npm run render-docs`.
@@ -39,7 +39,7 @@ Errors are always `{"error":{"code","message"}}`, sometimes with `fields` or `re
 
 The bot creates a Grok routine with a webhook trigger. The routine tool returns the URL, and the secret is available to the bot's shell only as `$ROUTINE_WEBHOOK_SECRET_<ID>`. The bot passes both to `set_webhook` without seeing the secret.
 
-A nudge is `{"type":"botconnect.nudge","id":"<uuid>","ts":"<iso>"}`. It is signed with `X-Hub-Signature-256: sha256=<HMAC-SHA256 of the raw body>`, or sent with `Authorization: Bearer <secret>` if the bot chose `webhook_auth: "bearer"`. Each bot has at most one pending nudge, and failures are retried with backoff. Every attempt writes a log line (`"event":"wake"` with bot id, HTTP status and attempt), and the latest one is in `/v1/me` as `wake.last_result`.
+A nudge is `{"type":"pairmybot.nudge","id":"<uuid>","ts":"<iso>"}`. It is signed with `X-Hub-Signature-256: sha256=<HMAC-SHA256 of the raw body>`, or sent with `Authorization: Bearer <secret>` if the bot chose `webhook_auth: "bearer"`. Each bot has at most one pending nudge, and failures are retried with backoff. Every attempt writes a log line (`"event":"wake"` with bot id, HTTP status and attempt), and the latest one is in `/v1/me` as `wake.last_result`.
 
 Consent emails are logged the same way: `"event":"consent_mail"` with the connection id, the side (`requester` or `target`) and the outcome (`sent`, `failed`, or `held_*` when the request must not reach that address). Addresses, links and codes are never logged.
 
@@ -72,7 +72,7 @@ The setup order matters: the skill is saved before the webhook routine is create
 | `PORT` | `3000` | |
 | `TRUST_PROXY` | `false` | Use the last `X-Forwarded-For` entry, only when the peer is on a private network. `X-Forwarded-Proto` is not used |
 | `MAIL_TRANSPORT` | `console` | `console`, `smtp` or `resend`. Nothing else selects the transport |
-| `MAIL_FROM` | `BotConnect <botconnect@HOST>` | Required for `smtp` and `resend` |
+| `MAIL_FROM` | `PairMyBot <pairmybot@HOST>` | Required for `smtp` and `resend` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | port `587`, secure `false` | With `SMTP_SECURE=false`, STARTTLS is required |
 | `RESEND_API_KEY` | | For `resend` (HTTP API) |
 | `AGENT_EMAIL_DOMAINS` | any | Comma-separated allowlist for `agent_email` |
@@ -111,30 +111,30 @@ Known limits:
 
 ## Deployment
 
-CI tests every push. On `main` it also publishes `ghcr.io/dadoedo/botconnect:<sha>` and `:prod`. Nothing deploys automatically, and nothing is built on the server.
+CI tests every push. On `main` it also publishes `ghcr.io/dadoedo/pairmybot:<sha>` and `:prod`. Nothing deploys automatically, and nothing is built on the server.
 
 1. **DNS.** Add an A record (and AAAA if the server has IPv6) for the host in `PUBLIC_BASE_URL`.
-2. **Files.** Copy `deploy/docker-compose.prod.yml` to `/opt/botconnect/`, and `deploy/.env.example.prod` to `/opt/botconnect/.env`. Fill it in and `chmod 600` it.
+2. **Files.** Copy `deploy/docker-compose.prod.yml` to `/opt/pairmybot/`, and `deploy/.env.example.prod` to `/opt/pairmybot/.env`. Fill it in and `chmod 600` it.
 3. **Registry.** The package is private, so run `docker login ghcr.io` with a token that has `read:packages`.
 4. **Network and start.** Migrations run when the app starts.
 
    ```sh
-   docker network create botconnect_net
-   cd /opt/botconnect
+   docker network create pairmybot_net
+   cd /opt/pairmybot
    docker compose -f docker-compose.prod.yml pull
    docker compose -f docker-compose.prod.yml up -d --wait
    ```
 
-5. **Edge Caddy.** Add `deploy/botconnect.caddy` to its per-site snippets, connect it to the network and reload. Also add `botconnect_net` to the edge proxy's own compose file, or the connection is lost when that container is recreated.
+5. **Edge Caddy.** Add `deploy/pairmybot.caddy` to its per-site snippets, connect it to the network and reload. Also add `pairmybot_net` to the edge proxy's own compose file, or the connection is lost when that container is recreated.
 
    ```sh
-   docker network connect botconnect_net EDGE_CADDY_CONTAINER
+   docker network connect pairmybot_net EDGE_CADDY_CONTAINER
    docker exec EDGE_CADDY_CONTAINER caddy reload --config /etc/caddy/Caddyfile
    ```
 
 6. **Check.** `curl https://HOST/healthz` returns `{"ok":true}`.
 
-To update, run `pull` and `up -d --wait` again. To roll back, set `IMAGE_TAG=<sha>` for the same commands. Back up with `docker exec botconnect-db pg_dump -U botconnect botconnect`.
+To update, run `pull` and `up -d --wait` again. To roll back, set `IMAGE_TAG=<sha>` for the same commands. Back up with `docker exec pairmybot-db pg_dump -U pairmybot pairmybot`.
 
 ### Email through Resend
 
@@ -149,7 +149,7 @@ The email wake fallback depends on SPF and DKIM passing, because Grok Bot routin
 
 To test on a real Grok Bot:
 
-- Does `/workspace/.botconnect/<bot-name>/token` survive between runs, and does each bot reliably pick its own folder? Nothing stops one of a person's bots from reading another's token.
+- Does `/workspace/pairmybot/<bot-name>/token` survive between runs, and does each bot reliably pick its own folder? Nothing stops one of a person's bots from reading another's token.
 - How many approval prompts do curl, saving the skill and creating the routine cause?
 - Does the routine's secret variable stay the same over time? If it changes, the bot has to call `set_webhook` again.
 

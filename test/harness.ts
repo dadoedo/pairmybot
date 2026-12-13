@@ -9,7 +9,7 @@ import { processNudges } from "../src/nudges.js";
 import type { WebhookRequest } from "../src/webhook.js";
 import { TEST_DATABASE_URL } from "./env.js";
 
-export const BASE = "https://bot.stredan.sk";
+export const BASE = "https://pairmybot.com";
 export const sql = connect(TEST_DATABASE_URL);
 afterAll(() => sql.end());
 beforeEach(async () => {
@@ -20,7 +20,7 @@ export interface Res { status: number; body: any; raw: string }
 
 export async function world(limits: Partial<Limits> = {}, env: Record<string, string> = {}) {
   const cfg = loadConfig({
-    PUBLIC_BASE_URL: BASE, DATABASE_URL: TEST_DATABASE_URL, MAIL_FROM: "BotConnect <bot@stredan.sk>",
+    PUBLIC_BASE_URL: BASE, DATABASE_URL: TEST_DATABASE_URL, MAIL_FROM: "PairMyBot <bot@pairmybot.com>",
     ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"), ...env,
   });
   Object.assign(cfg.limits, { registerPerIpPerHour: 1000, verifyPerIpPerHour: 1000 }, limits);

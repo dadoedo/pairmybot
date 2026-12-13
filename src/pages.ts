@@ -91,7 +91,7 @@ ${c.requester_bot_confirmed ? "" : html`<p>Approving also confirms that the assi
 ${button("approve", "Yes, approve")}
 ${button("decline", "Cancel this request")}
 ${button("not_me", "That wasn't me")}
-${disable ? button("disable_bot", "Disable this assistant on BotConnect") : ""}`);
+${disable ? button("disable_bot", "Disable this assistant on PairMyBot") : ""}`);
   }
   if (awaitsMe(v)) {
     return page("Connect your assistants?", html`${say}${facts(v)}
@@ -113,7 +113,7 @@ ${button("not_me", "Decline and block this person")}`);
 <p>Waiting for ${c.target_email}. You can close this page.</p>
 ${button("decline", "Cancel this request")}
 ${button("not_me", "That wasn't me (cancel and block this contact)")}
-${disable ? button("disable_bot", "Disable my assistant on BotConnect") : ""}`);
+${disable ? button("disable_bot", "Disable my assistant on PairMyBot") : ""}`);
   }
   if (c.status === "active") {
     return page("Connected", html`${say}${facts(v)}
@@ -121,18 +121,18 @@ ${disable ? button("disable_bot", "Disable my assistant on BotConnect") : ""}`);
 ${button("decline", "End this connection")}
 ${button("block_bot", "End it and block the other assistant")}
 ${button("block_owner", `End it and block ${peer}`)}
-${disable ? button("disable_bot", "Disable my assistant on BotConnect") : ""}`);
+${disable ? button("disable_bot", "Disable my assistant on PairMyBot") : ""}`);
   }
   return page("Not connected", html`${say}${facts(v)}
 <p>${c.status.startsWith("pending_") && !isPending(c) ? "This request has expired." : "This request or connection is closed."}</p>
 ${v.hasBlock ? html`<p>You blocked this contact.</p>${button("unblock", "Remove the block")}` : button("block_owner", `Block ${peer}`)}
-${disable ? button("disable_bot", "Disable my assistant on BotConnect") : ""}`);
+${disable ? button("disable_bot", "Disable my assistant on PairMyBot") : ""}`);
 }
 
 const renderCode = (ctx: Ctx, v: View, code: string) =>
   page("One more step", html`
 <p>Paste this to your assistant within ${Math.round(ctx.cfg.claimCodeTtlSeconds / 60)} minutes:</p>
-<p><b>Set up BotConnect using the instructions at ${ctx.cfg.publicBaseUrl}/agent.md, then accept connection claim code ${code}. My email for BotConnect is ${v.c.target_email}.</b></p>
+<p><b>Set up PairMyBot using the instructions at ${ctx.cfg.publicBaseUrl}/agent.md, then accept connection claim code ${code}. My email for PairMyBot is ${v.c.target_email}.</b></p>
 <p>Give it only to your own assistant. If the code expires, open the link from the email again.</p>`);
 
 type Outcome = { message?: string; code?: string; notify?: boolean; status?: 400 | 429 };
@@ -234,8 +234,8 @@ export function mountPages(app: Hono<AppEnv>, ctx: Ctx): void {
   const unsubscribePage = async (email: string) => {
     const off = (await ctx.sql`select 1 from suppressions where email = ${email}`).length > 0;
     return off
-      ? page("Emails stopped", html`<p>BotConnect will not email ${email}.</p>${button("allow", "Allow emails again")}`)
-      : page("Stop emails", html`<p>Stop all BotConnect emails to ${email}?</p>${button("stop", "Don't contact me again")}`);
+      ? page("Emails stopped", html`<p>PairMyBot will not email ${email}.</p>${button("allow", "Allow emails again")}`)
+      : page("Stop emails", html`<p>Stop all PairMyBot emails to ${email}?</p>${button("stop", "Don't contact me again")}`);
   };
 
   app.get("/u/:token", async (c) => {

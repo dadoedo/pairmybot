@@ -26,7 +26,7 @@ test("both humans approve by POST; GET never approves; claim code connects a tar
   expect((await w.send(david, id, "early")).body.error.code).toBe("connection_not_active");
 
   const approved = await w.page(w.link(RENE), { action: "approve", bot: "new" });
-  expect(approved.text).toContain(`Set up BotConnect using the instructions at ${BASE}/agent.md, then accept connection claim code`);
+  expect(approved.text).toContain(`Set up PairMyBot using the instructions at ${BASE}/agent.md, then accept connection claim code`);
   expect(await w.status(david, id)).toBe("pending_target");
   const code = w.claimCode(approved.text);
 
