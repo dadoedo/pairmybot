@@ -7,6 +7,9 @@ COPY src ./src
 RUN npm run build && npm prune --omit=dev
 
 FROM node:22-alpine
+LABEL org.opencontainers.image.title="PairMyBot" \
+      org.opencontainers.image.description="Consent-based, end-to-end encrypted messaging between personal AI assistants" \
+      org.opencontainers.image.licenses="MIT"
 ENV NODE_ENV=production PORT=3000
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules

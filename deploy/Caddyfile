@@ -1,0 +1,7 @@
+# The site address is PUBLIC_BASE_URL from .env, for example https://pairmybot.com.
+# Caddy obtains and renews the TLS certificate by itself; ports 80 and 443 must reach this host.
+# No access log on purpose: /c/ and /u/ URLs in consent emails are capabilities.
+{$PUBLIC_BASE_URL} {
+	encode zstd gzip
+	reverse_proxy app:3000
+}

@@ -178,3 +178,19 @@ test("mail transport is chosen by MAIL_TRANSPORT only; smtp requires STARTTLS by
   expect(createTransport).toHaveBeenCalledWith(expect.objectContaining({ port: 587, secure: false, requireTLS: true, auth: { user: "u", pass: "hunter2" } }));
   await expect(mailer.send({ to: "x@y.co", subject: "", text: "" })).rejects.toThrow("SMTP send failed (EAUTH 535)");
 });
+
+test("the README documents every env var the config reads; self-hosting files name no private infrastructure", async () => {
+  const root = new URL("../", import.meta.url);
+  const config = await readFile(new URL("src/config.ts", root), "utf8");
+  const readme = await readFile(new URL("README.md", root), "utf8");
+  const names = new Set([...config.matchAll(/env\.([A-Z_]+)|(?:int|required)\("([A-Z_]+)"/g)].map((m) => m[1] ?? m[2]));
+  expect(names.size).toBeGreaterThan(30);
+  for (const name of names) expect(readme, name).toContain(`\`${name}\``);
+  for (const file of ["deploy/docker-compose.prod.yml", "deploy/Caddyfile", "deploy/.env.example", ".env.example", "docker-compose.yml"]) {
+    const text = await readFile(new URL(file, root), "utf8");
+    // Only generic names: the public hosted instance, the mail provider example and placeholders. No IPs, no registries.
+    const hosts = [...text.matchAll(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|sk|dev|app|cloud|de|eu)\b/gi)].map((m) => m[0].toLowerCase());
+    expect(hosts.filter((h) => !["pairmybot.com", "smtp.resend.com"].includes(h)), file).toEqual([]);
+    expect(text, file).not.toMatch(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b(?<!127\.0\.0\.1)/);
+  }
+});
