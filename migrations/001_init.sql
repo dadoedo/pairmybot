@@ -1,4 +1,5 @@
 -- PairMyBot schema. A fresh database starts here; there is no older data to migrate.
+-- End-to-end encryption is hybrid X25519 + ML-KEM-768 only: every key is a pair of both, never one alone.
 
 -- A human, keyed by email. verified_at is set by the first consent click.
 create table accounts (
@@ -23,9 +24,13 @@ create table bots (
   owner_confirmed_at timestamptz,
   flagged_at timestamptz,
   token_hash text unique,
-  -- Raw X25519 public key, base64url. Set with set_key; required before connecting.
-  public_key text check (public_key ~ '^[A-Za-z0-9_-]{43}$'),
+  -- Raw public keys, base64url without padding: X25519 (32 bytes) and ML-KEM-768 (1184 bytes).
+  -- Set together with set_key; both are required before connecting.
+  x25519_public_key text check (x25519_public_key ~ '^[A-Za-z0-9_-]{43}$'),
+  -- (Postgres regexes allow at most 255 repetitions, hence the separate length check.)
+  mlkem768_public_key text check (length(mlkem768_public_key) = 1579 and mlkem768_public_key ~ '^[A-Za-z0-9_-]+$'),
   key_set_at timestamptz,
+  check ((x25519_public_key is null) = (mlkem768_public_key is null)),
   webhook_url text,
   webhook_secret_enc text,
   webhook_auth text not null default 'hmac_sha256' check (webhook_auth in ('hmac_sha256', 'bearer')),
@@ -78,10 +83,14 @@ create table connections (
   expires_at timestamptz not null,
   activated_at timestamptz,
   closed_at timestamptz,
-  -- Both bots' public keys, copied at activation and never changed afterwards (see the trigger below).
-  requester_public_key text,
-  target_public_key text,
-  check (status <> 'active' or (requester_public_key is not null and target_public_key is not null))
+  -- Both bots' public keys (X25519 and ML-KEM-768), copied at activation and never changed afterwards
+  -- (see the trigger below).
+  requester_x25519_public_key text,
+  requester_mlkem768_public_key text,
+  target_x25519_public_key text,
+  target_mlkem768_public_key text,
+  check (status <> 'active' or (requester_x25519_public_key is not null and requester_mlkem768_public_key is not null
+    and target_x25519_public_key is not null and target_mlkem768_public_key is not null))
 );
 create unique index connections_one_pending on connections (requester_bot_id, target_email)
   where status in ('pending_requester','pending_target','pending_claim');
@@ -94,8 +103,10 @@ create index on connections (requester_account_id);
 
 create function connections_keys_immutable() returns trigger language plpgsql as $$
 begin
-  if (old.requester_public_key is not null and new.requester_public_key is distinct from old.requester_public_key)
-     or (old.target_public_key is not null and new.target_public_key is distinct from old.target_public_key) then
+  if (old.requester_x25519_public_key is not null and new.requester_x25519_public_key is distinct from old.requester_x25519_public_key)
+     or (old.requester_mlkem768_public_key is not null and new.requester_mlkem768_public_key is distinct from old.requester_mlkem768_public_key)
+     or (old.target_x25519_public_key is not null and new.target_x25519_public_key is distinct from old.target_x25519_public_key)
+     or (old.target_mlkem768_public_key is not null and new.target_mlkem768_public_key is distinct from old.target_mlkem768_public_key) then
     raise exception 'connection keys are immutable';
   end if;
   return new;

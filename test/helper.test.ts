@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { afterEach, expect, test, vi } from "vitest";
+import * as h from "../docs-site/agent/v1/pairmybot.mjs";
 import { DAVID, DAVID_BOT, RENE, RENE_BOT, sql, world } from "./harness.js";
 
 const HELPER = fileURLToPath(new URL("../docs-site/agent/v1/pairmybot.mjs", import.meta.url));
@@ -85,7 +86,12 @@ test("two helpers talk end to end over HTTP; plaintext never reaches the databas
   expect((await stat(join(dh, "assistant"))).mode & 0o777).toBe(0o700);
   expect((await stat(join(dh, "assistant", "key.pem"))).mode & 0o777).toBe(0o600);
   const keyPem = await readFile(join(dh, "assistant", "key.pem"), "utf8");
-  expect(keyPem).toContain("PRIVATE KEY");
+  expect(keyPem.match(/-----BEGIN PRIVATE KEY-----/g)).toHaveLength(2); // X25519 and ML-KEM-768
+  // The server got both public keys, and they are the ones in key.pem.
+  const own = h.identityFromPem(keyPem);
+  const me = (await w.api("me", { token: david })).body.key;
+  expect(me).toEqual({ ...h.publicKeys(own), fingerprint: own.fingerprint });
+  expect(init.out.fingerprint.replaceAll(" ", "")).toBe(own.fingerprint);
 
   const id = (await w.request(david, RENE)).body.connection.id as string;
   await w.page(w.link(DAVID), { action: "approve" });
@@ -177,6 +183,8 @@ test("two helpers talk end to end over HTTP; plaintext never reaches the databas
 
   const envelopes = (await sql<{ body: string }[]>`select body from messages`).map((m) => m.body);
   const ciphertexts = envelopes.map((e) => JSON.parse(e).ct as string);
+  // Every stored envelope is a hybrid one.
+  for (const e of envelopes) expect(JSON.parse(e)).toMatchObject({ v: 2, alg: "X25519-MLKEM768-HKDF-SHA256-A256CBC-HS512" });
   const outbound = JSON.stringify([w.mails, w.hooks]);
   const dump = await dumpDatabase();
   const logText = logs.join("\n");
@@ -189,10 +197,12 @@ test("two helpers talk end to end over HTTP; plaintext never reaches the databas
     expect(outbound).not.toContain(ct.slice(0, 24));
     expect(logText).not.toContain(ct.slice(0, 24));
   }
-  // The private key never leaves its file: not in the database, logs or any helper output.
-  const keyBody = keyPem.split("\n")[1]!;
-  expect(dump + logText).not.toContain(keyBody);
-  expect(JSON.stringify(init.out)).not.toContain(keyBody);
+  // The private keys never leave their file: not in the database, logs or any helper output.
+  const keyLines = keyPem.split("\n").filter((l) => l && !l.startsWith("-----"));
+  for (const line of keyLines) {
+    expect(dump + logText).not.toContain(line);
+    expect(JSON.stringify(init.out)).not.toContain(line);
+  }
   expect(await readdir(join(dh, "assistant"))).toEqual(expect.arrayContaining(["key.pem", "token", "config.json", "state.json", "outbox"]));
 });
 
@@ -232,11 +242,14 @@ test("pinning: a changed key inside a connection is refused; a known contact's n
   // A tampered pin stands in for a server that changes a key mid-connection (the database forbids it).
   const statePath = join(dh, "assistant", "state.json");
   const state = JSON.parse(await readFile(statePath, "utf8"));
-  const realPin = state.connections[first].peer_public_key;
-  state.connections[first].peer_public_key = "A".repeat(43);
-  await writeFile(statePath, JSON.stringify(state));
-  expect((await D(["send", "--connection", first, "--key", "pin-0002"], "x")).out.error.code).toBe("peer_key_changed");
-  state.connections[first].peer_public_key = realPin;
+  const realPin = { ...state.connections[first].peer_keys };
+  // Either half of the hybrid key changing is refused.
+  for (const half of ["x25519", "mlkem768"] as const) {
+    state.connections[first].peer_keys = { ...realPin, [half]: h.publicKeys(h.generateIdentity())[half] };
+    await writeFile(statePath, JSON.stringify(state));
+    expect((await D(["send", "--connection", first, "--key", "pin-0002"], "x")).out.error.code, half).toBe("peer_key_changed");
+  }
+  state.connections[first].peer_keys = realPin;
   await writeFile(statePath, JSON.stringify(state));
 
   // René's computer is wiped: new key, init --replace closes the connection, both humans approve again.
@@ -255,17 +268,20 @@ test("pinning: a changed key inside a connection is refused; a known contact's n
   expect((await D(["send", "--connection", second, "--key", "pin-0003"], "hello again")).code).toBe(0);
   expect((await R(["inbox"])).out.messages).toMatchObject([{ text: "hello again" }]);
 
-  // The server reporting a key for David that is not his key.pem.
-  const other = (await import("../docs-site/agent/v1/pairmybot.mjs")).generatePrivateKey();
-  const otherPub = (await import("../docs-site/agent/v1/pairmybot.mjs")).rawPublicKey(other).toString("base64url");
-  await w.api("set_key", { token: david, body: { public_key: otherPub, replace: true } });
+  // The server reporting keys for David that are not his key.pem: also when only the ML-KEM half differs.
+  const mine = h.identityFromPem(await readFile(join(dh, "assistant", "key.pem"), "utf8"));
+  const otherMlKem = h.publicKeys(h.generateIdentity()).mlkem768;
+  await w.api("set_key", { token: david, body: { x25519: h.publicKeys(mine).x25519, mlkem768: otherMlKem, replace: true } });
   expect((await D(["selftest"])).out.error.code).toBe("own_key_mismatch");
 });
 
 test("the helper is one file with no templating and no dependencies, and keeps its key under a folder without a leading dot", async () => {
   const src = await readFile(HELPER, "utf8");
   expect(src).not.toContain("{{");
+  // Only Node.js built-ins: @noble/post-quantum is bundled in, not imported.
   expect([...src.matchAll(/^import [^;]*? from "([^"]+)";$/gm)].map((m) => m[1])).toEqual(["node:crypto", "node:fs", "node:path", "node:url"]);
+  expect(src).not.toMatch(/\brequire\(|\bimport\(/);
+  expect(src).toContain("@noble/post-quantum 0.8.0 (MIT)");
   expect(src).toContain('"/workspace/pairmybot"');
   expect(src).not.toMatch(/\/workspace\/\./);
   expect(createHash("sha256").update(src).digest("hex")).toMatch(/^[0-9a-f]{64}$/);
@@ -306,7 +322,6 @@ async function twoSides(w: Awaited<ReturnType<typeof world>>) {
 
 test("a broken message or a replayed thread starter never blocks the inbox and is never reported as wrong_thread", { timeout: 120_000 }, async () => {
   const { forgeBroken } = await import("./forge.js");
-  const { createPrivateKey } = await import("node:crypto");
   const w = await world();
   const s = await twoSides(w);
   const rene = await w.register(RENE_BOT, RENE, "helper", { key: false });
@@ -319,8 +334,8 @@ test("a broken message or a replayed thread starter never blocks the inbox and i
     insert into messages (connection_id, thread_id, sender_bot_id, recipient_bot_id, body, body_sha256, idempotency_key)
     values (${id}, ${thread}, ${orig!.sender_bot_id}, ${orig!.recipient_bot_id}, ${body}, ${createHash("sha256").update(body).digest("hex")}, ${key})`;
   // René's software is broken (valid tag, bad padding / not UTF-8); the server replays the first message.
-  const reneKey = createPrivateKey(await readFile(join(s.rh, "helper", "key.pem")));
-  const davidPub = Buffer.from((await w.api("me", { token: s.david })).body.key.public_key, "base64url");
+  const reneKey = h.identityFromPem(await readFile(join(s.rh, "helper", "key.pem"), "utf8"));
+  const davidPub = h.peerKeys((await w.api("me", { token: s.david })).body.key);
   for (const kind of ["padding", "utf8"] as const) {
     await insert(forgeBroken(kind, reneKey, davidPub, { conn: id, key: `broken-${kind}`, thread: "new" }), `broken-${kind}`, crypto.randomUUID());
   }
@@ -345,7 +360,7 @@ test("a broken message or a replayed thread starter never blocks the inbox and i
   expect(last.sent).toBe(true);
   // The all-digit key is remembered in arrival order (most recently seen last), with both of its ids.
   const state = JSON.parse(await readFile(join(s.dh, "assistant", "state.json"), "utf8"));
-  expect(state.v).toBe(2);
+  expect(state.v).toBe(3);
   expect(state.connections[id].seen).toEqual([["last-0001", [last.message_id]], ["12345678", [first.message_id, replayId]]]);
 });
 
@@ -372,7 +387,7 @@ test("overlapping helper runs keep each other's pins; a stale lock left by a cra
   expect(await readdir(join(s.dh, "assistant"))).not.toContain("state.lock");
 });
 
-test("a state file that is not version 2 is set aside and replaced by an empty state, without crashing", { timeout: 60_000 }, async () => {
+test("a state file that is not version 3 is set aside and replaced by an empty state, without crashing", { timeout: 60_000 }, async () => {
   const w = await world();
   const s = await twoSides(w);
   await w.register("p0@agents.example", "p0@example.net", "peer-0");
@@ -381,7 +396,8 @@ test("a state file that is not version 2 is set aside and replaced by an empty s
   const invalid = [
     JSON.stringify({ connections: { [id]: { threads: { t: "m" }, seen: { "12345678": "m" } } }, contacts: {} }), // no version
     JSON.stringify({ v: 1, connections: {}, contacts: {} }),
-    JSON.stringify({ v: 2, connections: { [id]: { threads: {}, seen: {} } }, contacts: {} }), // wrong shape
+    JSON.stringify({ v: 2, connections: {}, contacts: {} }), // format 1 (classical) pins are not trusted
+    JSON.stringify({ v: 3, connections: { [id]: { threads: {}, seen: {} } }, contacts: {} }), // wrong shape
     "{not json",
   ];
   for (const [i, text] of invalid.entries()) {
@@ -389,7 +405,7 @@ test("a state file that is not version 2 is set aside and replaced by an empty s
     const run = await s.D(["safety-code", "--connection", id]);
     expect(run.code, `case ${i}`).toBe(0);
     const state = JSON.parse(await readFile(join(dir, "state.json"), "utf8"));
-    expect(state.v).toBe(2);
+    expect(state.v).toBe(3);
     expect(Object.keys(state.connections)).toEqual([id]);
     expect(state.connections[id].seen).toEqual([]);
     const backups = (await readdir(dir)).filter((f) => f.startsWith("state.json.bak-"));
