@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
 import { createTransport } from "nodemailer";
 import { expect, test, vi } from "vitest";
 import { routes } from "../src/api.js";
 import { loadConfig } from "../src/config.js";
-import { DOC_FILES, DOCS_DIR } from "../src/docs.js";
+import { DOC_FILES, DOCS_DIR, RAW_FILES } from "../src/docs.js";
 import { ERRORS } from "../src/errors.js";
 import { clientIp } from "../src/http.js";
 import { createMailer } from "../src/mailer.js";
@@ -28,29 +29,68 @@ test("docs are rendered from env, with no placeholder left and no hardcoded host
   }
   expect(await (await w.app.request("/")).text()).toContain("AI agent? Read");
   expect(await (await w.app.request("/agent.md")).text()).toContain("email from `bot@pairmybot.com`");
+  // The helper is served byte for byte, as text, so its pinned hash holds on any host.
+  for (const [path, file] of Object.entries(RAW_FILES)) {
+    const res = await w.app.request(path);
+    expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(Buffer.from(await res.arrayBuffer()).equals(await readFile(new URL(file, DOCS_DIR)))).toBe(true);
+  }
 });
 
-test("v1 docs are pinned and agent.md is the current version", async () => {
-  // A failure here means a published v1 file changed. After launch, add a v2 instead of updating the hashes.
-  const read = (f: string) => readFile(new URL(f, DOCS_DIR), "utf8");
-  for (const line of (await read("v1.sha256")).trim().split("\n")) {
-    const [hash, file] = line.split(/\s+/);
-    expect(createHash("sha256").update(await read(file!)).digest("hex"), file).toBe(hash);
-  }
+const read = (f: string) => readFile(new URL(f, DOCS_DIR), "utf8");
+const sha256 = async (f: string) => createHash("sha256").update(await readFile(new URL(f, DOCS_DIR))).digest("hex");
+
+test("v1 docs and the helper are pinned; the skill and agent.md carry the helper's hash", async () => {
+  // A failure here means a pinned file changed. Before launch, run `npm run pin-docs`.
+  // After launch, publish a v2 instead: saved skills keep the old hash.
+  const lines = (await read("v1.sha256")).trim().split("\n").map((l) => l.split(/\s+/));
+  expect(lines.map(([, f]) => f)).toEqual(["agent/v1.md", "agent/v1/skill.md", "agent/v1/pairmybot.mjs"]);
+  for (const [hash, file] of lines) expect(await sha256(file!), file).toBe(hash);
+  const helper = await sha256("agent/v1/pairmybot.mjs");
+  expect(await read("agent/v1/skill.md")).toContain(`pairmybot.mjs, SHA-256 ${helper}`);
+  expect(await read("agent/v1.md")).toContain(`"$D/pairmybot.mjs.new" ${helper} &&`);
   expect(await read("agent.md")).toBe(await read("agent/v1.md"));
-  expect((await read("agent.md")).length / 3.5).toBeLessThan(2400); // rough token count
+  expect((await read("agent.md")).length / 3.5).toBeLessThan(3000); // rough token count
+});
+
+test("the step 4 command installs the helper only when its hash matches", async () => {
+  const line = (await read("agent.md")).split("\n").find((l) => l.startsWith("D=/workspace/pairmybot/BOT_NAME; curl"))!;
+  const dir = await mkdtemp(join(tmpdir(), "pairmybot-doc-"));
+  const real = fileURLToPath(new URL("agent/v1/pairmybot.mjs", DOCS_DIR));
+  const run = (source: string) => {
+    // Stand-in for curl that "downloads" a local file; the rest is the real command line from the doc.
+    const script = `curl() { cp '${source}' "$4"; }\n${line.replaceAll("/workspace/pairmybot", dir)}`;
+    return execFileSync("sh", ["-c", script], { encoding: "utf8" });
+  };
+  await mkdir(join(dir, "BOT_NAME"));
+  const evil = join(dir, "evil.mjs");
+  await writeFile(evil, `${await readFile(real, "utf8")}\n// one changed byte\n`);
+  expect(() => run(evil)).toThrow(/HASH MISMATCH/);
+  expect(await readdir(join(dir, "BOT_NAME"))).not.toContain("pairmybot.mjs");
+  expect(run(real)).toBe("verified\n");
+  expect((await readFile(join(dir, "BOT_NAME/pairmybot.mjs"))).equals(await readFile(real))).toBe(true);
+  await rm(dir, { recursive: true });
+});
+
+test("the homepage states the threat model accurately and keeps the secrets warning", async () => {
+  const home = await read("index.html");
+  expect(home).toContain("Messages are encrypted between the assistants. Our server stores only encrypted text, but sees who talks to whom and when.");
+  expect(home).toContain("Don't use it for secrets.");
+  expect(home).not.toMatch(/nobody can read|no one can read|cannot read|can read them/i);
 });
 
 test("agent.md saves the skill before the routine can fire, and every token path is per bot", async () => {
   const text = await readFile(new URL("agent.md", DOCS_DIR), "utf8");
   const skill = await readFile(new URL("agent/v1/skill.md", DOCS_DIR), "utf8");
-  // test_wake starts the routine, so by then the skill must exist and the routine prompt must name the bot.
-  const order = ["/v1/me", "/v1/register_bot", "/v1/verify_bot", "/agent/v1/skill.md", "`PairMyBot inbox`", "/v1/set_webhook", "/v1/test_wake", "/v1/request_connection", "set_email_wake"];
+  // test_wake starts the routine, so by then the skill and the helper must exist and the routine prompt must name the bot.
+  const order = ["/v1/me", "/v1/register_bot", "/v1/verify_bot", "/agent/v1/skill.md", "/agent/v1/pairmybot.mjs", " init --base-url", "`PairMyBot inbox`", "/v1/set_webhook", "/v1/test_wake", "/v1/request_connection", "set_email_wake"];
   const at = order.map((s) => text.indexOf(s));
   expect(at).not.toContain(-1);
   expect(at).toEqual([...at].sort((a, b) => a - b));
-  expect(text + skill).not.toContain("pairmybot/token");
-  expect(/^- Prompt.*$/m.exec(text)![0]).toContain("/workspace/pairmybot/BOT_NAME/token");
+  expect(text + skill).not.toContain("pairmybot/token ");
+  // Grok Bot box updates wipe dot-folders under /workspace, so nothing may live in one.
+  expect(text + skill).not.toMatch(/\/workspace\/\./);
+  expect(/^- Prompt.*$/m.exec(text)![0]).toContain("/workspace/pairmybot/BOT_NAME.");
   // Each Grok bot has its own address; a second bot must not adopt a sibling's folder.
   expect(text).not.toMatch(/inbox\+|\+BOT_NAME/);
   expect(text).toContain("this folder belongs to another bot");
@@ -80,10 +120,18 @@ test("the step 2 command saves a token only on success, prints errors and never 
 });
 
 test("docs only mention endpoints and error codes that exist", async () => {
-  const text = (await Promise.all(["agent.md", "agent/v1/skill.md"].map((f) => readFile(new URL(f, DOCS_DIR), "utf8")))).join("\n");
+  const files = await Promise.all(["agent.md", "agent/v1/skill.md"].map((f) => readFile(new URL(f, DOCS_DIR), "utf8")));
+  const text = files.join("\n");
   const ops = new Set(routes.map((r) => r.path.slice(4)));
-  for (const m of text.matchAll(/(?:\/v1\/|\bapi '?)([a-z]+_?[a-z_]*)/g)) if (m[1] !== "skill") expect(ops, m[0]).toContain(m[1]);
-  for (const table of text.split("## Errors").slice(1)) {
+  for (const m of text.matchAll(/(?:\/v1\/|\bapi '?)([a-z]+_?[a-z_]*)/g)) if (!["skill", "pairmybot"].includes(m[1]!)) expect(ops, m[0]).toContain(m[1]);
+  // Codes the helper can stop with, as listed in the skill, must be codes the helper really uses.
+  const helperSource = await readFile(new URL("agent/v1/pairmybot.mjs", DOCS_DIR), "utf8");
+  const helperTable = text.split("## When the helper stops you")[1]!.split("## Errors")[0]!;
+  for (const c of helperTable.matchAll(/^\| (`.*?) \|/gm)) {
+    for (const code of c[1]!.matchAll(/`([a-z_]+)`/g)) expect(helperSource, code[1]).toContain(`HelperError("${code[1]}"`);
+  }
+  // Each file's "## Errors" section is its last one, and lists only server codes.
+  for (const table of files.map((f) => f.split("## Errors")[1]!)) {
     for (const row of table.matchAll(/^\| (`.*?) \|/gm)) for (const c of row[1]!.matchAll(/`([a-z_]+)`/g)) expect(Object.keys(ERRORS)).toContain(c[1]);
   }
 });
