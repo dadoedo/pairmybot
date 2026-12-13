@@ -13,6 +13,8 @@ export const DOC_FILES: Record<string, string> = {
   "/llms.txt": "llms.txt",
   "/security": "security.html",
   "/security.html": "security.html",
+  "/how-it-works": "how-it-works.html",
+  "/how-it-works.html": "how-it-works.html",
 };
 
 /**

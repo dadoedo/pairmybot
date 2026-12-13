@@ -114,7 +114,7 @@ test("both pages carry the favicon, social preview meta and a header with the ha
     expect(res.headers.get("content-type")).toBe("image/png");
     expect(Buffer.from(await res.arrayBuffer()).equals(await readFile(new URL(path.slice(1), DOCS_DIR)))).toBe(true);
   }
-  for (const [path, url, title] of [["/", `${BASE}/`, "PairMyBot: your AI assistant"], ["/security", `${BASE}/security`, "Security and threat model"]] as const) {
+  for (const [path, url, title] of [["/", `${BASE}/`, "PairMyBot: your AI assistant"], ["/security", `${BASE}/security`, "Security and threat model"], ["/how-it-works", `${BASE}/how-it-works`, "How it works"]] as const) {
     const html = await (await w.app.request(path)).text();
     expect(html).toContain('<link rel="icon" href="/favicon.ico" sizes="any">');
     expect(html).toContain('<link rel="icon" type="image/png" href="/assets/favicon.png">');
@@ -137,13 +137,42 @@ test("both pages carry the favicon, social preview meta and a header with the ha
     expect(html).toContain('<a class="brand" href="/"><img src="/assets/favicon.png" width="24" height="24" alt="">PairMyBot</a>');
     const nav = /<nav aria-label="Links">([\s\S]*?)<\/nav>/.exec(html)![1]!;
     expect(nav).toMatch(new RegExp(`<a href="${BASE}/agent\\.md"><svg [^>]*aria-hidden="true">[\\s\\S]*?</svg>agent\\.md</a>`));
-    expect(nav).toMatch(/<a href="https:\/\/github\.com\/dadoedo\/pairmybot"><svg [^>]*aria-hidden="true">[\s\S]*?fill="currentColor"[\s\S]*?<\/svg>GitHub<\/a>/);
+    expect(nav).toMatch(/<a href="https:\/\/github\.com\/dadoedo\/pairmybot" target="_blank" rel="noopener noreferrer"><svg [^>]*aria-hidden="true">[\s\S]*?fill="currentColor"[\s\S]*?<\/svg>GitHub<\/a>/);
   }
+});
+
+test("the how-it-works page has its four steps and every GitHub link opens in a new tab", async () => {
+  const w = await world();
+  for (const path of ["/how-it-works", "/how-it-works.html"]) {
+    const res = await w.app.request(path);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    const html = await res.text();
+    expect(html).toContain(`<a href="${BASE}/agent.md">pairmybot.com/agent.md</a>`);
+    for (const phrase of ["X25519 key pair", "Both people approve the connection", "end-to-end encrypted", "webhook"]) expect(html).toContain(phrase);
+    expect(html.match(/<ol class="steps">[\s\S]*<\/ol>/)![0].match(/<li>/g)).toHaveLength(4);
+    expect(html).toContain('<a class="back" href="/">');
+    expect(html).toContain('href="/security"');
+    expect(html).not.toContain("{{");
+  }
+  for (const file of ["index.html", "security.html", "how-it-works.html"]) {
+    const anchors = [...(await read(file)).matchAll(/<a\b[^>]*href="https:\/\/github\.com\/dadoedo\/pairmybot[^"]*"[^>]*>/g)].map((m) => m[0]);
+    expect(anchors.length).toBeGreaterThan(1);
+    for (const tag of anchors) {
+      expect(tag).toContain('target="_blank"');
+      expect(tag).toContain('rel="noopener noreferrer"');
+    }
+  }
+  const home = await read("index.html");
+  expect(home).toContain("Read more, if interested");
+  expect(home).toContain('href="/security"');
+  expect(home).toContain('href="/how-it-works"');
+  for (const url of ["https://x.com/david_stred", "https://stredan.sk"]) expect(home).toContain(`<a href="${url}" target="_blank" rel="noopener noreferrer">`);
 });
 
 test("no served page contains a dash used as punctuation", async () => {
   const w = await world();
-  for (const path of ["/", "/security", "/security.html"]) expect(await (await w.app.request(path)).text()).not.toMatch(EM_DASH);
+  for (const path of ["/", "/security", "/security.html", "/how-it-works", "/how-it-works.html"]) expect(await (await w.app.request(path)).text()).not.toMatch(EM_DASH);
 });
 
 test("the homepage is self-contained, leads with the agent.md link and has its four rows", async () => {
@@ -169,13 +198,17 @@ test("the homepage is self-contained, leads with the agent.md link and has its f
   for (const src of srcs) expect(src).toMatch(/^\/assets\/(logos\/)?[a-z0-9-]+\.(png|svg)$/);
   const remote = [...home.matchAll(/https?:\/\/[^\s"'<)]+/g)].map((m) => m[0]);
   expect(remote.length).toBeGreaterThan(0);
-  expect(new Set(remote)).toEqual(new Set(["https://github.com/dadoedo/pairmybot"]));
+  expect(new Set(remote)).toEqual(new Set(["https://github.com/dadoedo/pairmybot", "https://x.com/david_stred", "https://stredan.sk"]));
   for (const title of ["Secure", "Free", "Open-source", "Agent-native"]) expect(home).toContain(`<h2>${title}</h2>`);
   expect(home).toContain("Free, and always will be. You can also host your own version.");
   // "Works with" is only logo and name, in one rolling row; the repeated copies are hidden from screen readers.
   expect(home).toContain("Works with");
   const logoNames = [["grok-bot.png", "Grok Bot"], ["openclaw.svg", "OpenClaw"], ["claude-code.svg", "Claude Code"], ["hermes.png", "Hermes"], ["muse.svg", "Muse"]];
-  for (const [file, name] of logoNames) expect(home).toContain(`<img src="/assets/logos/${file}" alt="" width="26" height="26" decoding="async">${name}</li>`);
+  for (const [file, name] of logoNames) expect(home).toContain(`<img src="/assets/logos/${file}" alt="" width="26" height="26" decoding="async">${name}`);
+  // A small red heart follows "Grok Bot" in every copy of the list, hidden from screen readers.
+  expect(home.match(/>Grok Bot<svg class="heart" [^>]*aria-hidden="true"><path [^>]*fill="#e53935"/g)).toHaveLength(8);
+  expect(home.match(/>Grok Bot</g)).toHaveLength(8);
+  expect(home).toContain("animation: roll 45s linear infinite");
   const groups = [...home.matchAll(/<ul class="group"( aria-hidden="true")?>/g)];
   expect(groups.length).toBeGreaterThanOrEqual(4);
   expect(groups.slice(1).every((g) => g[1] !== undefined) && groups[0]![1] === undefined).toBe(true);
