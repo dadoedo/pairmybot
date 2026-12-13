@@ -14,6 +14,7 @@ import { buildNudge, isAllowedWebhookUrl, type WebhookAuth } from "./webhook.js"
 //   3. an email to the owner, at most once a day, when none of that got the inbox read.
 // A bot may also declare that a scheduled job reads its inbox (set_poll_wake); then nothing is pushed.
 // `wake_pending_since` ties it together: set when something arrives, cleared when the inbox is read.
+// `wake_nudged_at` is when a wake first got through for that wait; only from then on is the bot late.
 
 /** Something this bot has not handled yet: an unacknowledged message or a connection that became active. */
 const pendingWork = (q: Q, botId: string | Fragment) => q`(
@@ -34,6 +35,17 @@ export async function enqueueNudge(cfg: Config, q: Q, botId: string): Promise<vo
       case when webhook_url is not null then ${cfg.webhookNudgeIntervalSeconds}::int else ${cfg.emailNudgeIntervalSeconds}::int end))
     from bots where id = ${botId} and status = 'active' and (webhook_url is not null or email_wake)
     on conflict (bot_id) do update set seq = nudges.seq + 1`;
+}
+
+/**
+ * The bot read its inbox: the wait is over, and a nudge still queued would only wake it again. A nudge
+ * being delivered right now is left alone (deliver drops it on its next round if nothing new arrived).
+ * The nudge is dropped before the inbox is read, so anything that queues a new one after this commits
+ * after it too and gets its own nudge, and anything whose nudge this drops is in the inbox the bot reads next.
+ */
+export async function inboxRead(q: Q, botId: string): Promise<void> {
+  await q`update bots set last_inbox_at = now(), wake_pending_since = null, wake_nudged_at = null, reminders_sent = 0 where id = ${botId}`;
+  await q`delete from nudges where bot_id = ${botId} and (locked_until is null or locked_until < now())`;
 }
 
 /** After a wake method was set or changed: wake the bot for whatever is already waiting. */
@@ -101,7 +113,9 @@ async function attemptWake(ctx: Ctx, botId: string, attempt: number | "test", on
   const record = async (result: WakeResult, error?: string) => {
     result.at = new Date().toISOString();
     console.log(JSON.stringify({ level: "info", event: "wake", bot_id: bot.id, channel: result.channel, status: result.http_status, ok: result.ok, attempt, error }));
-    await sql`update bots set last_wake = ${sql.json({ ...result })}, last_nudge_at = ${result.ok ? sql`now()` : sql`last_nudge_at`} where id = ${bot.id}`;
+    await sql`update bots set last_wake = ${sql.json({ ...result })}, last_nudge_at = ${result.ok ? sql`now()` : sql`last_nudge_at`},
+      wake_nudged_at = ${result.ok ? sql`case when wake_pending_since is not null then coalesce(wake_nudged_at, now()) end` : sql`wake_nudged_at`}
+      where id = ${bot.id}`;
     return result;
   };
   // Only the error's code or class: messages could contain the URL.
@@ -143,6 +157,14 @@ async function attemptWake(ctx: Ctx, botId: string, attempt: number | "test", on
 
 async function deliver(ctx: Ctx, n: Claimed): Promise<void> {
   const { cfg, sql } = ctx;
+  // Nothing is waiting any more (the inbox was read, or everything was acknowledged): the nudge is moot.
+  // Whatever arrives later sets wake_pending_since again before it queues its nudge.
+  const [live] = await sql`select 1 from bots where id = ${n.bot_id} and wake_pending_since is not null`;
+  if (!live) {
+    const dropped = await sql`delete from nudges where bot_id = ${n.bot_id} and seq = ${n.seq}`;
+    if (!dropped.count) await sql`update nudges set locked_until = null where bot_id = ${n.bot_id}`;
+    return;
+  }
   const attempts = n.attempts + 1;
   const { result, retryIn } = await attemptWake(ctx, n.bot_id, attempts);
   if (retryIn !== undefined) {
@@ -173,8 +195,12 @@ async function deliver(ctx: Ctx, n: Claimed): Promise<void> {
 const MINUTE = 60;
 /** After a nudge, the bot gets this long to read its inbox before each reminder; counted from when the first thing arrived. */
 export const REMINDER_DELAYS_SECONDS = [15 * MINUTE, HOUR, 6 * HOUR, 24 * HOUR];
-/** The owner is not emailed about things that have been waiting longer than this: by then they know, or do not care. */
-const OWNER_ALERT_MAX_AGE_SECONDS = 3 * 24 * HOUR;
+/**
+ * The owner is not emailed about things that have been waiting longer than this: by then they know, or do
+ * not care. It also ends the wait itself (every reminder is due well before), so long-unread bots do not
+ * fill the reminder job's batch; the next arrival starts a new wait.
+ */
+export const OWNER_ALERT_MAX_AGE_SECONDS = 3 * 24 * HOUR;
 
 interface Waiting {
   id: string;
@@ -187,6 +213,8 @@ interface Waiting {
   poll_interval_minutes: number | null;
   reminders_sent: number;
   last_wake: WakeResult | null;
+  /** wake_pending_since as Postgres prints it: exact to the microsecond, unlike a JS Date. */
+  pending_since: string;
   age: number;
   pending: boolean;
   queued: boolean;
@@ -209,7 +237,7 @@ export async function processReminders(ctx: Ctx): Promise<void> {
   const waiting = await sql<Waiting[]>`
     select b.id, b.name, b.agent_email, a.email as owner_email, b.owner_confirmed_at is not null as confirmed,
       (b.webhook_url is not null and b.webhook_secret_enc is not null) as webhook, b.email_wake, b.poll_interval_minutes,
-      b.reminders_sent, b.last_wake, extract(epoch from now() - b.wake_pending_since)::float8 as age,
+      b.reminders_sent, b.last_wake, b.wake_pending_since::text as pending_since, extract(epoch from now() - b.wake_pending_since)::float8 as age,
       ${pendingWork(sql, sql`b.id`)} as pending,
       exists (select 1 from nudges n where n.bot_id = b.id) as queued,
       coalesce(b.owner_alerted_at > now() - interval '1 day', false) as alerted_recently
@@ -218,16 +246,19 @@ export async function processReminders(ctx: Ctx): Promise<void> {
     order by b.wake_pending_since limit 200`;
   for (const b of waiting) {
     try {
-      if (!b.pending) {
-        // Acknowledged or closed without an inbox read in between: nothing to chase.
-        await sql`update bots set wake_pending_since = null, reminders_sent = 0 where id = ${b.id}`;
+      if (!b.pending || b.age > OWNER_ALERT_MAX_AGE_SECONDS) {
+        // Acknowledged or closed without an inbox read in between: nothing to chase. Or chased for so
+        // long that nothing more will be done about it. Only this very wait ends: if something new
+        // arrived since the snapshot, its wait carries on.
+        const ended = await sql`update bots set wake_pending_since = null, wake_nudged_at = null, reminders_sent = 0
+          where id = ${b.id} and wake_pending_since = ${b.pending_since}::timestamptz
+            and ${b.pending ? sql`true` : sql`not ${pendingWork(sql, sql`bots.id`)}`}`;
+        if (ended.count && b.pending) logEvent("wake_given_up", { bot_id: b.id, reminders: b.reminders_sent });
         continue;
       }
       const pushable = b.webhook || (b.email_wake && !(await isSuppressed(sql, b.agent_email)));
       const due = REMINDER_DELAYS_SECONDS[b.reminders_sent];
-      if (pushable && !b.queued && due !== undefined && b.age >= due) {
-        await sql`update bots set reminders_sent = reminders_sent + 1 where id = ${b.id}`;
-        await sql`insert into nudges (bot_id) values (${b.id}) on conflict (bot_id) do nothing`;
+      if (pushable && !b.queued && due !== undefined && b.age >= due && (await queueReminder(ctx, b))) {
         logEvent("wake_reminder", { bot_id: b.id, reminder: b.reminders_sent + 1 });
       }
       if (b.confirmed && !b.alerted_recently && b.age >= ownerAlertGraceSeconds(b, pushable) && b.age <= OWNER_ALERT_MAX_AGE_SECONDS) {
@@ -237,6 +268,23 @@ export async function processReminders(ctx: Ctx): Promise<void> {
       logError("wake-reminder", err);
     }
   }
+}
+
+/**
+ * Queues one reminder and uses up its stage, both or neither: only while this same wait is still on
+ * (not read, not replaced by a new one) and at the stage the snapshot saw, and only if no nudge is queued.
+ * The bot row stays locked until both are written, so an inbox read waits for it or comes first.
+ */
+async function queueReminder(ctx: Ctx, b: Waiting): Promise<boolean> {
+  return ctx.sql.begin(async (tx) => {
+    const [same] = await tx`select 1 from bots where id = ${b.id} and status = 'active'
+      and wake_pending_since = ${b.pending_since}::timestamptz and reminders_sent = ${b.reminders_sent} for update`;
+    if (!same) return false;
+    const queued = await tx`insert into nudges (bot_id) values (${b.id}) on conflict (bot_id) do nothing returning bot_id`;
+    if (!queued.length) return false;
+    await tx`update bots set reminders_sent = reminders_sent + 1 where id = ${b.id}`;
+    return true;
+  });
 }
 
 async function alertOwner(ctx: Ctx, b: Waiting): Promise<void> {
@@ -269,10 +317,10 @@ export const WAKE_WARNINGS: [WakeWarning, ...WakeWarning[]] = ["no_wake_configur
 export async function wakeStatus(ctx: Ctx, botId: string) {
   const [b] = await ctx.sql<{
     webhook: boolean; email_wake: boolean; poll_interval_minutes: number | null; agent_email: string; last_wake: WakeResult | null;
-    last_inbox_at: Date | null; webhook_failures: number; waiting: number | null;
+    last_inbox_at: Date | null; webhook_failures: number; waiting: number | null; since_nudged: number | null;
   }[]>`
     select webhook_url is not null as webhook, email_wake, poll_interval_minutes, agent_email, last_wake, last_inbox_at, webhook_failures,
-      extract(epoch from now() - wake_pending_since)::float8 as waiting
+      extract(epoch from now() - wake_pending_since)::float8 as waiting, extract(epoch from now() - wake_nudged_at)::float8 as since_nudged
     from bots where id = ${botId}`;
   if (!b) throw new ApiError("unauthorized");
   const suppressed = b.email_wake && (await isSuppressed(ctx.sql, b.agent_email));
@@ -283,8 +331,12 @@ export async function wakeStatus(ctx: Ctx, botId: string) {
   if (!b.webhook && !email && !poll) warnings.push("no_wake_configured");
   else {
     // Failing: the latest attempt failed, the webhook is being covered for by email, or a wake went
-    // unanswered for longer than the bot should need to read its inbox.
-    const overdue = b.waiting !== null && b.waiting > (b.webhook || email ? 20 : 2 * b.poll_interval_minutes! + 5) * MINUTE;
+    // unanswered for longer than the bot should need to read its inbox. With a push method that is
+    // counted from the first wake that got through for this wait, not from when things started waiting:
+    // a bot that just set up its wake for mail that waited all along is not late yet.
+    const overdue = b.webhook || email
+      ? b.since_nudged !== null && b.since_nudged > 20 * MINUTE
+      : b.waiting !== null && b.waiting > (2 * b.poll_interval_minutes! + 5) * MINUTE;
     const webhookDown = b.webhook && b.webhook_failures >= ctx.cfg.webhookFailuresBeforeEmail;
     if ((b.last_wake && !b.last_wake.ok && (b.webhook || email)) || webhookDown || overdue) warnings.push("wake_failing");
   }

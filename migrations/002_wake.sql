@@ -11,6 +11,9 @@ alter table bots
   -- Set when something arrives for the bot, cleared when it reads its inbox. While it is set, the
   -- bot has been (or should have been) woken and has not looked yet.
   add column if not exists wake_pending_since timestamptz,
+  -- When a wake first got through for the current wake_pending_since. Only from then on is a bot that
+  -- has not read its inbox late; mail that waited before any wake was set up does not count against it.
+  add column if not exists wake_nudged_at timestamptz,
   -- Reminder nudges already sent for the current wake_pending_since (at most 4).
   add column if not exists reminders_sent int not null default 0,
   -- Webhook attempts that failed in a row. From 2 on, nudges fall back to email_wake if it is on.

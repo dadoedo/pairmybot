@@ -3,7 +3,8 @@ import { readdir, readFile } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test, vi } from "vitest";
-import { processReminders, REMINDER_DELAYS_SECONDS } from "../src/nudges.js";
+import { enqueueNudge, OWNER_ALERT_MAX_AGE_SECONDS, processReminders, REMINDER_DELAYS_SECONDS } from "../src/nudges.js";
+import { Ctx } from "../src/context.js";
 import { buildNudge, HttpWebhookSender, SIGNATURE_HEADER } from "../src/webhook.js";
 import { DAVID, DAVID_BOT, RENE, RENE_BOT, sql, world } from "./harness.js";
 
@@ -12,9 +13,11 @@ const HOOK = { webhook_url: URL_, webhook_secret: "crsr_secret_key" };
 const SECRET = "5f".repeat(32); // what the helper writes: 64 hex digits
 const TIMESTAMPED = { webhook_url: URL_, webhook_secret: SECRET, webhook_auth: "timestamped_hmac_sha256" };
 const due = () => sql`update nudges set next_attempt_at = now()`;
-/** Pretends that whatever is waiting for this bot arrived so many minutes ago. */
+/** Pretends that whatever is waiting for this bot arrived so many minutes ago, and that a wake that got through for it did then too. */
 const waitingFor = (agent: string, minutes: number) =>
-  sql`update bots set wake_pending_since = now() - make_interval(mins => ${minutes}) where agent_email = ${agent}`;
+  sql`update bots set wake_pending_since = now() - make_interval(mins => ${minutes}),
+    wake_nudged_at = case when wake_nudged_at is not null then now() - make_interval(mins => ${minutes}) end
+    where agent_email = ${agent}`;
 const bot = async (agent: string) => (await sql`select * from bots where agent_email = ${agent}`)[0]!;
 const nudgeMails = (w: { mails: { to: string; subject: string }[] }, to: string) => w.mails.filter((m) => m.to === to && m.subject === "PairMyBot nudge");
 const alerts = (w: { mails: { to: string; subject: string }[] }, to: string) => w.mails.filter((m) => m.to === to && m.subject.includes("has something waiting"));
@@ -528,6 +531,143 @@ test("owner alert waits longer when a wake went out or a schedule was declared, 
   expect((await w.api("me", { token: rene })).body.warnings).toEqual(["wake_failing"]);
 });
 
+// ---------------------------------------------------------------- regressions (Bugbot on PR #5)
+
+/** The reminder job with `hook` run right after it took its snapshot of waiting bots, to replay a race. */
+const afterScan = (ctx: Ctx, hook: () => Promise<unknown>): Ctx => {
+  const sqlWithHook = new Proxy(ctx.sql, {
+    apply(target, self, args) {
+      const query = Reflect.apply(target, self, args);
+      const text = Array.isArray(args[0]) ? (args[0] as string[]).join("") : "";
+      return text.includes("order by b.wake_pending_since limit 200") ? query.then(async (rows: unknown) => { await hook(); return rows; }) : query;
+    },
+  });
+  return new Ctx(ctx.cfg, sqlWithHook, ctx.mailer, ctx.webhooks);
+};
+
+test("reading the inbox drops the nudge still queued for it, and one being delivered at that moment wakes nobody afterwards", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const { david, rene, id } = await w.connected();
+  await w.api("set_webhook", { token: rene, body: HOOK });
+  await w.send(david, id, "hello");
+  expect(await sql`select * from nudges`).toHaveLength(1);
+  // René's scheduled job reads the inbox before the queue gets to the nudge: it is not woken for mail it has read.
+  expect((await w.api("list_inbox", { token: rene })).body.messages).toHaveLength(1);
+  expect(await sql`select * from nudges`).toHaveLength(0);
+  await due();
+  expect(await w.nudge()).toBe(0);
+  expect(w.hooks).toHaveLength(0);
+
+  // A nudge in flight is not pulled from under its worker, but if that attempt fails, the retry is not
+  // sent once the inbox was read: the queue drops it.
+  await w.send(david, id, "two");
+  await sql`update nudges set locked_until = now() + interval '60 seconds'`;
+  await w.api("list_inbox", { token: rene });
+  expect(await sql`select * from nudges`).toHaveLength(1);
+  await sql`update nudges set locked_until = null, next_attempt_at = now()`;
+  expect(await w.nudge()).toBe(1);
+  expect(w.hooks).toHaveLength(0);
+  expect(await sql`select * from nudges`).toHaveLength(0);
+
+  // Mail that arrives after the read is nudged as usual.
+  await w.send(david, id, "three");
+  await due();
+  expect(await w.nudge()).toBe(1);
+  expect(w.hooks).toHaveLength(1);
+});
+
+test("a reminder stage is used up only together with its nudge, and only for the wait it was meant for", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const { david, rene, id } = await w.connected();
+  await w.api("set_webhook", { token: rene, body: HOOK });
+  await sql`insert into suppressions (email) values (${RENE})`;
+  await w.send(david, id, "hello");
+  await w.nudge();
+  await waitingFor(RENE_BOT, 16);
+
+  // A nudge got queued between the snapshot and the reminder (new mail, a catch-up): no second nudge, and the stage is kept.
+  await processReminders(afterScan(w.ctx, () => sql`insert into nudges (bot_id) select id from bots where agent_email = ${RENE_BOT}`));
+  expect((await bot(RENE_BOT)).reminders_sent).toBe(0);
+  await sql`delete from nudges`;
+  await processReminders(w.ctx);
+  expect((await bot(RENE_BOT)).reminders_sent).toBe(1);
+  expect(await sql`select * from nudges`).toHaveLength(1);
+  await w.nudge();
+
+  // The bot reads its inbox between the snapshot and the reminder: nothing is sent and nothing is counted,
+  // so the next wait starts at the first reminder again.
+  await waitingFor(RENE_BOT, 61);
+  await processReminders(afterScan(w.ctx, () => w.api("list_inbox", { token: rene })));
+  expect(await bot(RENE_BOT)).toMatchObject({ wake_pending_since: null, reminders_sent: 0 });
+  expect(await sql`select * from nudges`).toHaveLength(0);
+
+  // Read, and new mail started a new wait, all after the snapshot: the old wait's stage is not applied to it.
+  await w.send(david, id, "again");
+  await w.nudge();
+  await waitingFor(RENE_BOT, 61);
+  await processReminders(afterScan(w.ctx, async () => {
+    await w.api("list_inbox", { token: rene });
+    await w.send(david, id, "and again");
+  }));
+  expect((await bot(RENE_BOT)).reminders_sent).toBe(0);
+  expect((await bot(RENE_BOT)).wake_pending_since).not.toBeNull();
+});
+
+test("a wait older than the owner-alert window ends, so long-unread bots cannot crowd newer ones out of the reminder job", { timeout: 60_000 }, async () => {
+  expect(OWNER_ALERT_MAX_AGE_SECONDS).toBe(3 * 24 * 3600);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const w = await world();
+  const { david, rene, id } = await w.connected();
+  await w.api("set_webhook", { token: rene, body: HOOK });
+  await sql`insert into suppressions (email) values (${RENE})`;
+  await w.send(david, id, "hello");
+  await w.nudge();
+  // 200 bots that have left mail unread for four days, more than the job looks at in one run.
+  await sql`insert into bots select (jsonb_populate_record(null::bots, to_jsonb(b) || jsonb_build_object(
+      'id', gen_random_uuid(), 'agent_email', 'stale' || i || '@agents.example', 'token_hash', null, 'owner_confirmed_at', null,
+      'wake_pending_since', now() - interval '4 days' - make_interval(secs => i)))).*
+    from bots b, generate_series(1, 200) i where b.agent_email = ${DAVID_BOT}`;
+  await sql`insert into messages (connection_id, thread_id, sender_bot_id, recipient_bot_id, body, body_sha256, idempotency_key, created_at)
+    select ${id}, gen_random_uuid(), (select id from bots where agent_email = ${RENE_BOT}), b.id, 'x', 'x', gen_random_uuid()::text, now() - interval '4 days'
+    from bots b where b.agent_email like 'stale%'`;
+  await waitingFor(RENE_BOT, 16);
+
+  for (let i = 0; i < 2; i++) await processReminders(w.ctx);
+  log.mockRestore();
+  expect((await bot(RENE_BOT)).reminders_sent).toBe(1);
+  expect(await sql`select count(*)::int as n from bots where agent_email like 'stale%' and wake_pending_since is not null`).toEqual([{ n: 0 }]);
+
+  // The unread mail stays, and the next arrival starts a new wait from the first reminder.
+  const stale = (await sql`select id from bots where agent_email = 'stale1@agents.example'`)[0]!.id;
+  expect(await bot("stale1@agents.example")).toMatchObject({ wake_pending_since: null, reminders_sent: 0 });
+  await sql`update bots set webhook_url = ${URL_}, webhook_secret_enc = (select webhook_secret_enc from bots where agent_email = ${RENE_BOT}) where id = ${stale}`;
+  await enqueueNudge(w.cfg, sql, stale);
+  expect((await bot("stale1@agents.example")).wake_pending_since).not.toBeNull();
+  expect(await sql`select 1 from nudges where bot_id = ${stale}`).toHaveLength(1);
+});
+
+test("a wake set up for mail that waited all along is not reported as failing until it went unanswered itself", { timeout: 60_000 }, async () => {
+  for (const method of ["webhook", "email"] as const) {
+    await sql`truncate accounts, bots, registrations, connections, blocks, email_links, suppressions, messages, nudges, rate_counters cascade`;
+    const w = await world();
+    const { david, rene, id } = await w.connected();
+    await w.send(rene, id, "waiting for two days");
+    await waitingFor(DAVID_BOT, 2 * 24 * 60);
+    const set = method === "webhook"
+      ? await w.api("set_webhook", { token: david, body: HOOK })
+      : await w.api("set_email_wake", { token: david, body: { enabled: true } });
+    expect(set.body.warnings).toEqual([]);
+    expect((await w.api("me", { token: david })).body.warnings).toEqual([]);
+    expect(await w.nudge()).toBe(1);
+    expect((await w.api("me", { token: david })).body.warnings).toEqual([]);
+    // Twenty minutes after the wake got through, the inbox is still unread: now it is failing.
+    await sql`update bots set wake_nudged_at = now() - interval '21 minutes' where agent_email = ${DAVID_BOT}`;
+    expect((await w.api("me", { token: david })).body.warnings).toEqual(["wake_failing"]);
+    await w.api("list_inbox", { token: david });
+    expect((await w.api("me", { token: david })).body.warnings).toEqual([]);
+  }
+});
+
 // ---------------------------------------------------------------- migration
 
 test("002_wake.sql: applied at startup with the others, safe to run again, and it keeps existing bots and their webhooks", { timeout: 60_000 }, async () => {
@@ -562,8 +702,8 @@ test("002_wake.sql: applied at startup with the others, safe to run again, and i
   // Columns: all nullable or defaulted, so rows written by the previous version stay valid.
   const cols = await sql<{ column_name: string; is_nullable: string; column_default: string | null }[]>`
     select column_name, is_nullable, column_default from information_schema.columns where table_name = 'bots'
-      and column_name in ('last_inbox_at','wake_pending_since','reminders_sent','webhook_failures','last_email_nudge_at','poll_interval_minutes','owner_alerted_at')`;
-  expect(cols).toHaveLength(7);
+      and column_name in ('last_inbox_at','wake_pending_since','wake_nudged_at','reminders_sent','webhook_failures','last_email_nudge_at','poll_interval_minutes','owner_alerted_at')`;
+  expect(cols).toHaveLength(8);
   for (const c of cols) expect(c.is_nullable === "YES" || c.column_default !== null, c.column_name).toBe(true);
   // The scheme check accepts exactly the three schemes.
   await expect(sql`update bots set webhook_auth = 'md5' where agent_email = ${RENE_BOT}`).rejects.toThrow(/bots_webhook_auth_check/);
