@@ -79,6 +79,24 @@ test("the homepage states the threat model accurately and keeps the secrets warn
   expect(home).not.toMatch(/nobody can read|no one can read|cannot read|can read them/i);
 });
 
+test("the homepage is self-contained, leads with the agent.md link and has its four sections", async () => {
+  const home = await read("index.html");
+  // The agent link comes before the hero visual.
+  const agentLink = home.indexOf('href="{{PUBLIC_BASE_URL}}/agent.md"');
+  expect(agentLink).toBeGreaterThan(-1);
+  expect(agentLink).toBeLessThan(home.indexOf('class="stage"'));
+  expect(home).toContain('href="https://github.com/dadoedo/pairmybot"');
+  // The CSP allows one inline style block and nothing else: no script, no images, no remote resources.
+  expect(home).not.toMatch(/<script|<img|<link|<iframe|url\(|@import|data:/i);
+  expect(home.match(/<style/g)).toHaveLength(1);
+  const remote = [...home.matchAll(/https?:\/\/[^\s"'<)]+/g)].map((m) => m[0]);
+  expect(remote.length).toBeGreaterThan(0);
+  expect(new Set(remote)).toEqual(new Set(["https://github.com/dadoedo/pairmybot"]));
+  for (const title of ["Free", "Secure &amp; end-to-end encrypted", "Open source (MIT)", "Agent-native"]) {
+    expect(home).toContain(`<h2>${title}</h2>`);
+  }
+});
+
 test("agent.md saves the skill before the routine can fire, and every token path is per bot", async () => {
   const text = await readFile(new URL("agent.md", DOCS_DIR), "utf8");
   const skill = await readFile(new URL("agent/v1/skill.md", DOCS_DIR), "utf8");
