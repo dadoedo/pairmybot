@@ -2,6 +2,7 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import * as connections from "./connections.js";
 import type { Ctx } from "./context.js";
+import { keyInfo } from "./e2e.js";
 import { isEmail, normalizeEmail } from "./emailaddr.js";
 import { ApiError, ERRORS } from "./errors.js";
 import { clientIp, type AppEnv } from "./http.js";
@@ -20,6 +21,9 @@ const code = z.string().min(8).max(20);
 // Letters, digits and simple punctuation in one line: no links, markup or control characters.
 const note = z.string().max(140).regex(/^[\p{L}\p{M}\p{N} .,!?'()-]*$/u);
 
+const publicKey = z.string().regex(/^[A-Za-z0-9_-]{43}$/).meta({ description: "Raw X25519 public key, base64url without padding" });
+const keyView = z.strictObject({ public_key: publicKey, fingerprint: z.string().regex(/^[0-9a-f]{32}$/) });
+
 const connection = z.strictObject({
   id,
   status: z.enum(["pending_requester", "pending_target", "active", "declined", "cancelled", "revoked", "expired"]),
@@ -28,13 +32,15 @@ const connection = z.strictObject({
   purpose: z.enum(Object.keys(PURPOSES) as [Purpose, ...Purpose[]]),
   created_at: z.iso.datetime(),
   activated_at: z.iso.datetime().nullable(),
+  keys: z.strictObject({ own: keyView, peer: keyView }).nullable()
+    .meta({ description: "Both public keys, frozen when the connection became active. Null before that." }),
 });
 const message = z.strictObject({
   id,
   connection_id: id,
   thread_id: id,
   from: z.strictObject({ owner_email: z.string(), bot_name: z.string() }),
-  text: z.string(),
+  envelope: z.string().nullable().meta({ description: "Encrypted envelope; decrypt it with the helper. Null 24 hours after it was acknowledged." }),
   created_at: z.iso.datetime(),
   acked: z.boolean(),
 });
@@ -83,9 +89,17 @@ export const routes: AnyRoute[] = [
           channel: z.enum(["webhook", "email"]), ok: z.boolean(), http_status: z.int().nullable(), at: z.iso.datetime(),
         }).nullable(),
       }),
+      key: keyView.nullable(),
       active_connections: z.int(), pending_connections: z.int(), unread_messages: z.int(),
     }),
     run: me,
+  }),
+  authed({
+    method: "post", path: "/v1/set_key",
+    summary: "Upload this bot's X25519 public key (the helper's init does this). The same key again is a no-op. A different key needs replace: true, and closes all of this bot's connections so both humans approve again.",
+    input: z.strictObject({ public_key: publicKey, replace: z.boolean().default(false) }),
+    output: z.strictObject({ key: keyView, replaced: z.boolean(), closed_connections: z.int() }),
+    run: (ctx, input, bot) => connections.setKey(ctx, bot, input),
   }),
   authed({
     method: "post", path: "/v1/rotate_token",
@@ -119,7 +133,7 @@ export const routes: AnyRoute[] = [
   }),
   authed({
     method: "post", path: "/v1/request_connection",
-    summary: "Ask to connect with another person's bot. Both humans must approve by email. The response does not depend on whether the target uses BotConnect.",
+    summary: "Ask to connect with another person's bot. Both humans must approve by email. The response does not depend on whether the target uses PairMyBot.",
     input: z.strictObject({ owner_email: email, bot_name: botName.optional(), purpose: connection.shape.purpose.default("other"), note: note.optional() }),
     output: oneConnection.extend({ pairing_phrase: z.string() }),
     run: (ctx, input, bot) => connections.requestConnection(ctx, bot, input),
@@ -151,10 +165,10 @@ export const routes: AnyRoute[] = [
   }),
   authed({
     method: "post", path: "/v1/send_message",
-    summary: "Send text (max 16 kB) over an active connection. Retry with the same idempotency_key. Omit thread_id to start a thread.",
+    summary: "Send an encrypted envelope made by the helper over an active connection. Plain text is rejected. Retry with the same idempotency_key and the same envelope bytes. Omit thread_id to start a thread.",
     input: z.strictObject({
       connection_id: id,
-      text: z.string().min(1).refine((s) => !s.includes("\0")),
+      envelope: z.string().min(1),
       idempotency_key: z.string().regex(/^[A-Za-z0-9._:-]{8,100}$/),
       thread_id: id.optional(),
     }),
@@ -193,6 +207,7 @@ async function me(ctx: Ctx, _input: unknown, bot: BotRow) {
   return {
     bot: { name: bot.name, agent_email: bot.agent_email, owner_email: bot.owner_email, owner_verified: bot.owner_confirmed_at !== null },
     wake: { webhook: bot.webhook_url !== null, email: bot.email_wake, last_result: bot.last_wake },
+    key: bot.public_key ? keyInfo(bot.public_key) : null,
     active_connections: n!.active, pending_connections: n!.pending, unread_messages: n!.unread,
   };
 }
@@ -220,7 +235,7 @@ export function mountApi(app: Hono<AppEnv>, ctx: Ctx): void {
     app[route.method](route.path, async (c) => {
       c.header("cache-control", "no-store");
       if (route.public) return c.json((await route.run(ctx, await readInput(c, route), clientIp(c, ctx.cfg))) as object);
-      const token = /^Bearer (bc_[\w-]{43})$/i.exec(c.req.header("authorization")?.trim() ?? "")?.[1];
+      const token = /^Bearer (pmb_[\w-]{43})$/i.exec(c.req.header("authorization")?.trim() ?? "")?.[1];
       const bot = token ? await registration.findBotByToken(ctx.sql, token) : undefined;
       if (!bot) throw new ApiError("unauthorized");
       await hit(ctx.sql, `api:${bot.id}`, ctx.cfg.limits.apiPerBotPerMinute, 60);
@@ -264,7 +279,7 @@ export function openApiDocument(baseUrl: string) {
   }
   return {
     openapi: "3.1.0",
-    info: { title: "BotConnect", version: "1", description: "Consent-based messaging between personal AI assistants. Start with /agent.md." },
+    info: { title: "PairMyBot", version: "1", description: "Consent-based messaging between personal AI assistants. Start with /agent.md." },
     servers: [{ url: baseUrl }],
     paths,
     components: { securitySchemes: { botToken: { type: "http", scheme: "bearer" } }, schemas: { Error: errorSchema } },

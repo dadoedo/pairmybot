@@ -1,44 +1,64 @@
-# Lives in /opt/botconnect next to .env. The edge Caddy reaches the app over botconnect_net.
-name: botconnect
+# Self-hosted PairMyBot on one machine: the app, Postgres, and Caddy for automatic HTTPS.
+# From this folder: cp .env.example .env, fill it in (chmod 600), then
+#   docker compose -f docker-compose.prod.yml up -d --build --wait
+# Already running a reverse proxy? Remove the caddy service and point your proxy at app:3000
+# (publish it, for example ports: ["127.0.0.1:3000:3000"], or join your proxy's network).
+name: pairmybot
 services:
   app:
-    container_name: botconnect-app
-    image: ghcr.io/dadoedo/botconnect:${IMAGE_TAG:-prod}
+    build: ..
+    image: pairmybot:local
     restart: unless-stopped
     env_file: .env
     environment:
+      NODE_ENV: production
+      # The app only sees Caddy as its peer, so it takes the client address from X-Forwarded-For.
+      TRUST_PROXY: "true"
+      DATABASE_URL: postgres://pairmybot:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/pairmybot
       NODE_OPTIONS: --max-old-space-size=160
     mem_limit: 256m
     depends_on:
       db: { condition: service_healthy }
-    networks: [botconnect_net]
+    networks: [internal]
     logging: &logging
       driver: json-file
       options: { max-size: 10m, max-file: "3" }
 
   db:
-    container_name: botconnect-db
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: botconnect
-      POSTGRES_DB: botconnect
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      POSTGRES_USER: pairmybot
+      POSTGRES_DB: pairmybot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     command: postgres -c shared_buffers=32MB -c max_connections=20 -c work_mem=2MB -c maintenance_work_mem=16MB -c effective_cache_size=128MB
     mem_limit: 256m
-    volumes: [botconnect_db:/var/lib/postgresql/data]
-    networks: [botconnect_net]
-    # For psql over an SSH tunnel:
-    # ports: ["127.0.0.1:54329:5432"]
+    volumes: [db:/var/lib/postgresql/data]
+    networks: [internal]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U botconnect"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pairmybot"]
       interval: 5s
       retries: 20
     logging: *logging
 
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL in .env}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [app]
+    networks: [internal]
+    logging: *logging
+
 networks:
-  botconnect_net:
-    external: true
+  internal: {}
 
 volumes:
-  botconnect_db:
+  db:
+  caddy_data:
+  caddy_config:

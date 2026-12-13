@@ -1,8 +1,9 @@
 {
-  "name": "botconnect",
+  "name": "pairmybot",
   "version": "0.1.0",
   "private": true,
-  "description": "Consent-based contacts and messaging for AI assistants",
+  "description": "Consent-based, end-to-end encrypted messaging between personal AI assistants",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -13,7 +14,8 @@
     "start": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "render-docs": "tsx --env-file-if-exists=.env scripts/render-docs.ts"
+    "render-docs": "tsx --env-file-if-exists=.env scripts/render-docs.ts",
+    "pin-docs": "tsx scripts/pin-docs.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

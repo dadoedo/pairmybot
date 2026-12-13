@@ -14,7 +14,8 @@ export interface Limits {
   messagesPerConnectionPerHour: number;
   messagesPerConnectionPerDay: number;
   messagesPerThreadPerDay: number;
-  maxMessageBytes: number;
+  /** Encrypted envelope, in bytes. 16 KiB of text becomes about 22 KiB of envelope. */
+  maxEnvelopeBytes: number;
 }
 
 export type MailConfig =
@@ -77,7 +78,7 @@ export function loadConfig(env: Env = process.env): Config {
     encryptionKey = randomBytes(32);
   }
 
-  const mailFrom = env.MAIL_FROM || `BotConnect <botconnect@${base.hostname}>`;
+  const mailFrom = env.MAIL_FROM || `PairMyBot <bot@${base.hostname}>`;
   const transport = env.MAIL_TRANSPORT || "console";
   let mail: MailConfig;
   if (transport === "console") {
@@ -132,7 +133,7 @@ export function loadConfig(env: Env = process.env): Config {
       messagesPerConnectionPerHour: int("LIMIT_MESSAGES_PER_CONNECTION_HOUR", 60),
       messagesPerConnectionPerDay: int("LIMIT_MESSAGES_PER_CONNECTION_DAY", 200),
       messagesPerThreadPerDay: int("LIMIT_MESSAGES_PER_THREAD_DAY", 20),
-      maxMessageBytes: int("MAX_MESSAGE_BYTES", 16384),
+      maxEnvelopeBytes: int("MAX_ENVELOPE_BYTES", 24576),
     },
   };
 }

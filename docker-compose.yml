@@ -3,13 +3,13 @@ services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: botconnect
-      POSTGRES_PASSWORD: botconnect
-      POSTGRES_DB: botconnect
+      POSTGRES_USER: pairmybot
+      POSTGRES_PASSWORD: pairmybot
+      POSTGRES_DB: pairmybot
     ports: ["127.0.0.1:54329:5432"]
     volumes: [db:/var/lib/postgresql/data]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U botconnect"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pairmybot"]
       interval: 2s
       retries: 30
   app:
@@ -18,7 +18,7 @@ services:
       db: { condition: service_healthy }
     environment:
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
-      DATABASE_URL: postgres://botconnect:botconnect@db:5432/botconnect
+      DATABASE_URL: postgres://pairmybot:pairmybot@db:5432/pairmybot
       NODE_ENV: development
       MAIL_TRANSPORT: console
     ports: ["127.0.0.1:3000:3000"]

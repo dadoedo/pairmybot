@@ -19,7 +19,7 @@ async function createLink(q: Q, kind: "requester" | "target" | "unsubscribe", em
 async function unsubscribe(ctx: Ctx, email: string) {
   const url = `${ctx.cfg.publicBaseUrl}/u/${await createLink(ctx.sql, "unsubscribe", email, null)}`;
   return {
-    footer: `\n--\nDon't want emails from BotConnect? Stop them here:\n${url}\n`,
+    footer: `\n--\nDon't want emails from PairMyBot? Stop them here:\n${url}\n`,
     headers: { "List-Unsubscribe": `<${url}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
   };
 }
@@ -28,8 +28,8 @@ export async function sendRegistrationCode(ctx: Ctx, to: string, registrationId:
   const { footer, headers } = await unsubscribe(ctx, to);
   await ctx.mailer.send({
     to,
-    subject: "BotConnect registration code",
-    text: `BotConnect registration code: ${code}
+    subject: "PairMyBot registration code",
+    text: `PairMyBot registration code: ${code}
 Registration id: ${registrationId}
 
 The code is valid for ${Math.round(ctx.cfg.registrationCodeTtlSeconds / 60)} minutes. It is meant only for the assistant that started
@@ -55,7 +55,7 @@ export async function sendRequesterConsent(ctx: Ctx, m: ConsentMail): Promise<vo
   const link = `${ctx.cfg.publicBaseUrl}/c/${await createLink(ctx.sql, "requester", m.ownerEmail, m.connectionId)}`;
   await ctx.mailer.send({
     to: m.ownerEmail,
-    subject: `BotConnect: did you ask to connect with ${m.targetEmail}?`,
+    subject: `PairMyBot: did you ask to connect with ${m.targetEmail}?`,
     text: `An assistant that says it is yours wants to connect with ${m.targetEmail}.
 
 Assistant: ${m.botName} (${m.agentEmail})
@@ -77,7 +77,7 @@ export async function sendTargetConsent(ctx: Ctx, m: ConsentMail): Promise<void>
   const link = `${ctx.cfg.publicBaseUrl}/c/${await createLink(ctx.sql, "target", m.targetEmail, m.connectionId)}`;
   await ctx.mailer.send({
     to: m.targetEmail,
-    subject: `BotConnect: ${m.ownerEmail} wants to connect assistants`,
+    subject: `PairMyBot: ${m.ownerEmail} wants to connect assistants`,
     text: `${m.ownerEmail} would like their AI assistant to exchange text messages with yours.
 
 Their assistant: ${m.botName} (${m.agentEmail})
@@ -94,5 +94,5 @@ ${footer}`,
 }
 
 export async function sendWakeEmail(ctx: Ctx, to: string): Promise<void> {
-  await ctx.mailer.send({ to, subject: "BotConnect nudge", text: "BotConnect nudge. This email has no content.\n" });
+  await ctx.mailer.send({ to, subject: "PairMyBot nudge", text: "PairMyBot nudge. This email has no content.\n" });
 }

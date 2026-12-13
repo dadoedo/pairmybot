@@ -15,11 +15,11 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_USER: botconnect
-          POSTGRES_PASSWORD: botconnect
+          POSTGRES_USER: pairmybot
+          POSTGRES_PASSWORD: pairmybot
         ports: ["54329:5432"]
         options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U botconnect" --health-interval 2s --health-timeout 5s --health-retries 30
+          --health-cmd "pg_isready -h 127.0.0.1 -U pairmybot" --health-interval 2s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,9 +31,22 @@ jobs:
       - run: npm run build
       - run: npm test
 
+  # The production image must build on every change; nothing is pushed here.
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+
   # Publishes the image only. Deployment is manual, see README.
   image:
-    needs: test
+    needs: [test, docker]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -54,8 +67,8 @@ jobs:
           context: .
           push: true
           tags: |
-            ghcr.io/dadoedo/botconnect:${{ github.sha }}
-            ghcr.io/dadoedo/botconnect:prod
+            ghcr.io/${{ github.repository_owner }}/pairmybot:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/pairmybot:prod
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

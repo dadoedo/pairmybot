@@ -22,7 +22,7 @@ export interface WebhookSender {
  * The signature covers exactly the body string that is sent.
  */
 export function buildNudge(url: string, secret: string, auth: WebhookAuth): WebhookRequest {
-  const body = JSON.stringify({ type: "botconnect.nudge", id: randomUUID(), ts: new Date().toISOString() });
+  const body = JSON.stringify({ type: "pairmybot.nudge", id: randomUUID(), ts: new Date().toISOString() });
   const headers: Record<string, string> = auth === "bearer"
     ? { authorization: `Bearer ${secret}` }
     : { "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}` };
@@ -86,7 +86,7 @@ export class HttpWebhookSender implements WebhookSender {
             ...headers,
             "content-type": "application/json",
             "content-length": Buffer.byteLength(body),
-            "user-agent": "BotConnect",
+            "user-agent": "PairMyBot",
           },
           signal: AbortSignal.timeout(10_000),
           ...(this.allowInsecure ? {} : { lookup: publicLookup }),

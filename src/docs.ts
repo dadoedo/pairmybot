@@ -13,6 +13,14 @@ export const DOC_FILES: Record<string, string> = {
   "/llms.txt": "llms.txt",
 };
 
+/**
+ * Served byte for byte, never templated, so the SHA-256 pinned in the skill holds on every host.
+ * text/plain, so a browser shows the helper instead of running it.
+ */
+export const RAW_FILES: Record<string, string> = {
+  "/agent/v1/pairmybot.mjs": "agent/v1/pairmybot.mjs",
+};
+
 export const DOCS_DIR = new URL("../docs-site/", import.meta.url);
 
 export async function renderDoc(file: string, cfg: Pick<Config, "publicBaseUrl" | "mailFromAddress">): Promise<string> {
@@ -26,6 +34,10 @@ export async function mountDocs(app: Hono<AppEnv>, cfg: Config): Promise<void> {
     const body = await renderDoc(file, cfg);
     const type = file.endsWith(".html") ? "text/html" : file.endsWith(".md") ? "text/markdown" : "text/plain";
     app.get(path, (c) => c.body(body, 200, { "content-type": `${type}; charset=utf-8`, "cache-control": "public, max-age=300" }));
+  }
+  for (const [path, file] of Object.entries(RAW_FILES)) {
+    const body = await readFile(new URL(file, DOCS_DIR));
+    app.get(path, (c) => c.body(body, 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" }));
   }
   const openapi = openApiDocument(cfg.publicBaseUrl);
   app.get("/openapi.json", (c) => c.json(openapi));

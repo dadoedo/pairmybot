@@ -1,4 +1,6 @@
+import type { KeyObject } from "node:crypto";
 import { afterAll, beforeEach, expect } from "vitest";
+import * as helper from "../docs-site/agent/v1/pairmybot.mjs";
 import { routes } from "../src/api.js";
 import { createApp } from "../src/app.js";
 import { loadConfig, type Limits } from "../src/config.js";
@@ -9,10 +11,18 @@ import { processNudges } from "../src/nudges.js";
 import type { WebhookRequest } from "../src/webhook.js";
 import { TEST_DATABASE_URL } from "./env.js";
 
-export const BASE = "https://bot.stredan.sk";
+export const BASE = "https://pairmybot.com";
 export const sql = connect(TEST_DATABASE_URL);
 afterAll(() => sql.end());
+// Private keys of test bots, by agent email, so re-registering a bot keeps its key.
+const botKeys = new Map<string, KeyObject>();
+const tokenAgent = new Map<string, string>();
+export const keyOf = (token: string): KeyObject | undefined => botKeys.get(tokenAgent.get(token) ?? "");
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 beforeEach(async () => {
+  botKeys.clear();
+  tokenAgent.clear();
   await sql`truncate accounts, bots, registrations, connections, blocks, email_links, suppressions, messages, nudges, rate_counters cascade`;
 });
 
@@ -20,7 +30,7 @@ export interface Res { status: number; body: any; raw: string }
 
 export async function world(limits: Partial<Limits> = {}, env: Record<string, string> = {}) {
   const cfg = loadConfig({
-    PUBLIC_BASE_URL: BASE, DATABASE_URL: TEST_DATABASE_URL, MAIL_FROM: "BotConnect <bot@stredan.sk>",
+    PUBLIC_BASE_URL: BASE, DATABASE_URL: TEST_DATABASE_URL, MAIL_FROM: "PairMyBot <bot@pairmybot.com>",
     ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"), ...env,
   });
   Object.assign(cfg.limits, { registerPerIpPerHour: 1000, verifyPerIpPerHour: 1000 }, limits);
@@ -72,10 +82,21 @@ export async function world(limits: Partial<Limits> = {}, env: Record<string, st
     const code = /code: ([A-Z0-9-]+)/.exec(lastMail(agent, "registration code").text)![1]!;
     return { registration_id: reg.body.registration_id as string, code };
   }
-  async function register(agent: string, owner: string, name = "assistant"): Promise<string> {
+  /** Registers a bot and, unless `key` is false, uploads a public key for it as the helper's init would. */
+  async function register(agent: string, owner: string, name = "assistant", opts: { key?: boolean } = {}): Promise<string> {
     const res = await api("verify_bot", { body: await startRegistration(agent, owner, name) });
     expect(res.status).toBe(200);
-    return res.body.token;
+    const token = res.body.token as string;
+    tokenAgent.set(token, agent);
+    if (opts.key !== false) await setKey(token);
+    return token;
+  }
+  async function setKey(token: string) {
+    const agent = tokenAgent.get(token)!;
+    if (!botKeys.has(agent)) botKeys.set(agent, helper.generatePrivateKey());
+    const res = await api("set_key", { token, body: { public_key: helper.rawPublicKey(botKeys.get(agent)!).toString("base64url") } });
+    expect(res.status).toBe(200);
+    return res;
   }
   const request = (token: string, owner_email: string, extra: object = {}) =>
     api("request_connection", { token, body: { owner_email, ...extra } });
@@ -93,13 +114,45 @@ export async function world(limits: Partial<Limits> = {}, env: Record<string, st
     return { david, rene, id };
   }
   let n = 0;
-  const send = (token: string, connection_id: string, text: string, extra: object = {}) =>
-    api("send_message", { token, body: { connection_id, text, idempotency_key: `test-key-${++n}`, ...extra } });
+  /**
+   * Encrypts like the helper does, with the connection's frozen keys. Where no real envelope can be
+   * made (no keys yet, a malformed id, text over the limit), it uses a random peer key or the raw text,
+   * so the server's own checks are what the test sees.
+   */
+  async function envelope(token: string, connection_id: string, text: string, extra: { idempotency_key?: string; thread_id?: string } = {}) {
+    const key = extra.idempotency_key ?? `test-key-${++n}`;
+    const privateKey = keyOf(token);
+    if (!privateKey || !UUID.test(connection_id)) return { key, envelope: text };
+    const conn = (await api("list_connections", { token })).body.connections?.find((c: { id: string }) => c.id === connection_id);
+    const peer = conn?.keys ? Buffer.from(conn.keys.peer.public_key, "base64url") : helper.rawPublicKey(helper.generatePrivateKey());
+    try {
+      return { key, envelope: helper.seal({ privateKey, peerPublicKey: peer, conn: connection_id, key, thread: extra.thread_id ?? "new", text }) };
+    } catch {
+      return { key, envelope: text };
+    }
+  }
+  const sendEnvelope = (token: string, connection_id: string, env: string, key: string, extra: { thread_id?: string } = {}) =>
+    api("send_message", { token, body: { connection_id, envelope: env, idempotency_key: key, ...extra } });
+  async function send(token: string, connection_id: string, text: string, extra: { idempotency_key?: string; thread_id?: string } = {}) {
+    const e = await envelope(token, connection_id, text, extra);
+    return sendEnvelope(token, connection_id, e.envelope, e.key, extra.thread_id ? { thread_id: extra.thread_id } : {});
+  }
+  /** Decrypts a message from list_inbox or get_message for the bot with this token. */
+  async function decrypt(token: string, m: { connection_id: string; thread_id: string; envelope: string }): Promise<string> {
+    const conn = (await api("list_connections", { token })).body.connections.find((c: { id: string }) => c.id === m.connection_id);
+    return helper.open(m.envelope, {
+      privateKey: keyOf(token)!, peerPublicKey: Buffer.from(conn.keys.peer.public_key, "base64url"),
+      conn: m.connection_id, thread: m.thread_id, newThreadOk: true,
+    }).text;
+  }
   const status = async (token: string, id: string) =>
     (await api("list_connections", { token })).body.connections.find((c: { id: string }) => c.id === id)?.status;
   const nudge = () => processNudges(ctx);
 
-  return { ctx, cfg, app, api, page, mails, hooks, fail, lastMail, mailsTo, link, startRegistration, register, request, claimCode, connected, send, status, nudge };
+  return {
+    ctx, cfg, app, api, page, mails, hooks, fail, lastMail, mailsTo, link, startRegistration, register, setKey, request, claimCode,
+    connected, envelope, sendEnvelope, send, decrypt, status, nudge,
+  };
 }
 
 export const DAVID = "david@example.com";

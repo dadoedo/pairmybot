@@ -1,3 +1,5 @@
+-- PairMyBot schema. A fresh database starts here; there is no older data to migrate.
+
 -- A human, keyed by email. verified_at is set by the first consent click.
 create table accounts (
   id uuid primary key default gen_random_uuid(),
@@ -21,11 +23,16 @@ create table bots (
   owner_confirmed_at timestamptz,
   flagged_at timestamptz,
   token_hash text unique,
+  -- Raw X25519 public key, base64url. Set with set_key; required before connecting.
+  public_key text check (public_key ~ '^[A-Za-z0-9_-]{43}$'),
+  key_set_at timestamptz,
   webhook_url text,
   webhook_secret_enc text,
+  webhook_auth text not null default 'hmac_sha256' check (webhook_auth in ('hmac_sha256', 'bearer')),
   email_wake boolean not null default false,
+  -- Spaces out successful nudges. last_wake is the outcome of the latest attempt, shown in /v1/me.
   last_nudge_at timestamptz,
-  last_nudge_result text,
+  last_wake jsonb,
   created_at timestamptz not null default now()
 );
 create index on bots (agent_inbox_key);
@@ -70,7 +77,11 @@ create table connections (
   created_at timestamptz not null default now(),
   expires_at timestamptz not null,
   activated_at timestamptz,
-  closed_at timestamptz
+  closed_at timestamptz,
+  -- Both bots' public keys, copied at activation and never changed afterwards (see the trigger below).
+  requester_public_key text,
+  target_public_key text,
+  check (status <> 'active' or (requester_public_key is not null and target_public_key is not null))
 );
 create unique index connections_one_pending on connections (requester_bot_id, target_email)
   where status in ('pending_requester','pending_target','pending_claim');
@@ -80,6 +91,17 @@ create unique index connections_one_active
 create index on connections (target_email);
 create index on connections (target_bot_id);
 create index on connections (requester_account_id);
+
+create function connections_keys_immutable() returns trigger language plpgsql as $$
+begin
+  if (old.requester_public_key is not null and new.requester_public_key is distinct from old.requester_public_key)
+     or (old.target_public_key is not null and new.target_public_key is distinct from old.target_public_key) then
+    raise exception 'connection keys are immutable';
+  end if;
+  return new;
+end $$;
+create trigger connections_keys_immutable before update on connections
+  for each row execute function connections_keys_immutable();
 
 -- Exactly one of blocked_email (whole owner) / blocked_bot_id (single bot) is set.
 create table blocks (
@@ -113,7 +135,11 @@ create table messages (
   thread_id uuid not null,
   sender_bot_id uuid not null references bots(id),
   recipient_bot_id uuid not null references bots(id),
+  -- The encrypted envelope, opaque to the server. Set to '' 24 hours after the recipient acks it.
   body text not null,
+  -- SHA-256 of the envelope, kept after blanking so a retry can still be recognised as the same message.
+  body_sha256 text not null,
+  body_blanked_at timestamptz,
   idempotency_key text not null,
   created_at timestamptz not null default now(),
   acked_at timestamptz,
@@ -123,6 +149,7 @@ create index on messages (recipient_bot_id, seq) where acked_at is null;
 create index on messages (connection_id, created_at);
 create index on messages (thread_id, created_at);
 create index on messages (created_at);
+create index on messages (acked_at) where acked_at is not null and body_blanked_at is null;
 
 -- Wake queue: at most one row (pending nudge) per bot.
 create table nudges (

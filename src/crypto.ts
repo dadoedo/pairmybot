@@ -13,7 +13,7 @@ export function randomCode(): string {
 
 /** Codes are short, so they are stored as a keyed hash rather than a plain one. */
 export function hashCode(key: Buffer, code: string): string {
-  const hmacKey = Buffer.from(hkdfSync("sha256", key, "", "botconnect-code-hash", 32));
+  const hmacKey = Buffer.from(hkdfSync("sha256", key, "", "pairmybot-code-hash", 32));
   return createHmac("sha256", hmacKey).update(code.toUpperCase().replace(/[^A-Z0-9]/g, "")).digest("hex");
 }
 

@@ -14,7 +14,7 @@ await migrate(sql);
 const ctx = new Ctx(cfg, sql, createMailer(cfg), new HttpWebhookSender(cfg.allowInsecureWebhooks));
 const app = await createApp(ctx);
 const stopWorker = startWorker(ctx);
-const server = serve({ fetch: app.fetch, port: cfg.port }, () => console.log(`BotConnect listening on port ${cfg.port} (mail: ${cfg.mail.transport})`));
+const server = serve({ fetch: app.fetch, port: cfg.port }, () => console.log(`PairMyBot listening on port ${cfg.port} (mail: ${cfg.mail.transport})`));
 
 let stopping = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

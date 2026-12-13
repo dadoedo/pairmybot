@@ -14,7 +14,9 @@ test("send, inbox, reply in thread, get and ack", async () => {
   const { david, rene, id } = await w.connected();
   const sent = await w.send(david, id, "Lunch on Friday? 🍜");
   const inbox = await w.api("list_inbox", { token: rene });
-  expect(inbox.body.messages).toMatchObject([{ id: sent.body.message_id, text: "Lunch on Friday? 🍜", from: { owner_email: DAVID, bot_name: "assistant" }, acked: false }]);
+  expect(inbox.body.messages).toMatchObject([{ id: sent.body.message_id, from: { owner_email: DAVID, bot_name: "assistant" }, acked: false }]);
+  expect(await w.decrypt(rene, inbox.body.messages[0])).toBe("Lunch on Friday? 🍜");
+  expect(inbox.body.messages[0].envelope).not.toContain("Lunch");
   const reply = await w.send(rene, id, "Yes", { thread_id: sent.body.thread_id });
   expect(reply.body.thread_id).toBe(sent.body.thread_id);
 
@@ -34,30 +36,22 @@ test("inbox paging", async () => {
   const { david, rene, id } = await w.connected();
   for (const t of ["1", "2", "3"]) await w.send(david, id, t);
   const page = await w.api("list_inbox", { token: rene, query: { limit: "2" } });
-  expect(page.body.messages.map((m: { text: string }) => m.text)).toEqual(["1", "2"]);
+  expect(await Promise.all(page.body.messages.map((m: never) => w.decrypt(rene, m)))).toEqual(["1", "2"]);
   expect(page.body.has_more).toBe(true);
 });
 
-test("idempotency: retries return the same message, reuse for another text conflicts", async () => {
+test("idempotency: retries of the same envelope return the same message; a new encryption or another text conflicts", async () => {
   const w = await world();
   const { david, rene, id } = await w.connected();
-  const key = { idempotency_key: "same-key-1" };
-  const results = await Promise.all([1, 2, 3].map(() => w.send(david, id, "once", key)));
+  const { envelope, key } = await w.envelope(david, id, "once", { idempotency_key: "same-key-1" });
+  const results = await Promise.all([1, 2, 3].map(() => w.sendEnvelope(david, id, envelope, key)));
   expect(new Set(results.map((r) => r.body.message_id)).size).toBe(1);
   expect(results.filter((r) => !r.body.duplicate)).toHaveLength(1);
-  expect((await w.send(david, id, "different", key)).body.error.code).toBe("idempotency_conflict");
-  expect((await w.send(rene, id, "own key space", key)).status).toBe(200);
-  expect((await w.api("send_message", { token: david, body: { connection_id: id, text: "x" } })).body.error.fields).toEqual(["idempotency_key"]);
-});
-
-test("size limit counts bytes; a full-size escaped message fits", async () => {
-  const w = await world();
-  const { david, id } = await w.connected();
-  expect((await w.send(david, id, "é".repeat(8192))).status).toBe(200);
-  expect((await w.send(david, id, "\u0001".repeat(16384))).status).toBe(200);
-  expect((await w.send(david, id, "é".repeat(8193))).body.error.code).toBe("message_too_large");
-  expect((await w.send(david, id, "a".repeat(200_000))).body.error.code).toBe("payload_too_large");
-  expect((await w.send(david, id, "nul\0")).body.error.code).toBe("invalid_request");
+  // Encrypting the same text again gives different bytes: that is why the helper keeps the envelope.
+  expect((await w.send(david, id, "once", { idempotency_key: key })).body.error.code).toBe("idempotency_conflict");
+  expect((await w.send(david, id, "different", { idempotency_key: key })).body.error.code).toBe("idempotency_conflict");
+  expect((await w.send(rene, id, "own key space", { idempotency_key: key })).status).toBe(200);
+  expect((await w.api("send_message", { token: david, body: { connection_id: id, envelope } })).body.error.fields).toEqual(["idempotency_key"]);
 });
 
 test("thread cap and connection rate limit count both directions", async () => {
@@ -103,7 +97,7 @@ test("free text never reaches emails, webhooks or errors, and is escaped on the 
   await due();
   await w.nudge();
   expect(w.hooks).toHaveLength(1);
-  expect(w.lastMail(DAVID_BOT).subject).toBe("BotConnect nudge");
+  expect(w.lastMail(DAVID_BOT).subject).toBe("PairMyBot nudge");
   const errors = [
     await w.send(david, id, "SECRETTEXT other", { idempotency_key: "free-text-1" }),
     await w.send(david, "SECRETTEXT", "SECRETTEXT"),
@@ -202,7 +196,7 @@ test("real webhook sender: signature matches the raw bytes received, bearer opti
   expect(await sender.send(buildNudge(`${base}/ok`, "k3y", "hmac_sha256"))).toBe(200);
   expect(seen[0]!.headers["x-hub-signature-256"]).toBe(`sha256=${createHmac("sha256", "k3y").update(seen[0]!.raw).digest("hex")}`);
   expect(seen[0]!.headers.authorization).toBeUndefined();
-  expect(seen[0]!.raw.toString()).toMatch(/^\{"type":"botconnect\.nudge","id":"[0-9a-f-]{36}","ts":"[\d:.TZ-]+"\}$/);
+  expect(seen[0]!.raw.toString()).toMatch(/^\{"type":"pairmybot\.nudge","id":"[0-9a-f-]{36}","ts":"[\d:.TZ-]+"\}$/);
 
   expect(await sender.send(buildNudge(`${base}/ok`, "k3y", "bearer"))).toBe(200);
   expect(seen[1]!.headers.authorization).toBe("Bearer k3y");
@@ -222,7 +216,7 @@ test("webhook targets must be public", async () => {
     expect(isPublicAddress(ip), ip).toBe(false);
   }
   for (const ip of ["1.1.1.1", "2606:4700:4700::1111"]) expect(isPublicAddress(ip), ip).toBe(true);
-  for (const url of ["http://a.com/", "https://1.2.3.4/", "https://2130706433/", "https://[::1]/", "https://a.com:8080/", "https://u:p@a.com/", "https://botconnect-db/"]) {
+  for (const url of ["http://a.com/", "https://1.2.3.4/", "https://2130706433/", "https://[::1]/", "https://a.com:8080/", "https://u:p@a.com/", "https://pairmybot-db/"]) {
     expect(isAllowedWebhookUrl(url, false), url).toBe(false);
   }
   const w = await world();
@@ -233,9 +227,9 @@ test("webhook targets must be public", async () => {
 test("messages are deleted after 30 days", async () => {
   const w = await world();
   const { david, id } = await w.connected();
-  await w.send(david, id, "old");
-  await w.send(david, id, "new");
-  await sql`update messages set created_at = now() - interval '31 days' where body = 'old'`;
+  const old = (await w.send(david, id, "old")).body.message_id;
+  const recent = (await w.send(david, id, "new")).body.message_id;
+  await sql`update messages set created_at = now() - interval '31 days' where id = ${old}`;
   await cleanup(w.ctx);
-  expect((await sql`select body from messages`).map((m) => m.body)).toEqual(["new"]);
+  expect((await sql`select id from messages`).map((m) => m.id)).toEqual([recent]);
 });
