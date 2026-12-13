@@ -9,7 +9,7 @@ import { createTransport } from "nodemailer";
 import { expect, test, vi } from "vitest";
 import { routes } from "../src/api.js";
 import { loadConfig } from "../src/config.js";
-import { assetFiles, DOC_FILES, DOCS_DIR, RAW_FILES } from "../src/docs.js";
+import { assetFiles, DOC_FILES, DOCS_DIR, RAW_FILES, renderDoc } from "../src/docs.js";
 import { ERRORS } from "../src/errors.js";
 import { clientIp } from "../src/http.js";
 import { createMailer } from "../src/mailer.js";
@@ -168,6 +168,26 @@ test("the how-it-works page has its four steps and every GitHub link opens in a 
   expect(home).toContain('href="/security"');
   expect(home).toContain('href="/how-it-works"');
   for (const url of ["https://x.com/david_stred", "https://stredan.sk"]) expect(home).toContain(`<a href="${url}" target="_blank" rel="noopener noreferrer">`);
+  // The X mark sits before the handle, hidden from screen readers.
+  expect(home).toMatch(/<a href="https:\/\/x\.com\/david_stred" target="_blank" rel="noopener noreferrer"><svg [^>]*fill="currentColor" aria-hidden="true"><path d="M14\.234 10\.162[^"]*"\/><\/svg>@david_stred<\/a>/);
+});
+
+test("no template placeholder is ever left in a served page, and the sources only use supported ones", async () => {
+  const w = await world();
+  for (const path of Object.keys(DOC_FILES)) {
+    const res = await w.app.request(path);
+    expect(res.status).toBe(200);
+    expect(await res.text(), path).not.toContain("{{");
+  }
+  const supported = new Set(["{{PUBLIC_BASE_URL}}", "{{PUBLIC_HOST}}", "{{MAIL_FROM_ADDRESS}}"]);
+  for (const file of new Set(Object.values(DOC_FILES))) {
+    const used = (await read(file)).match(/\{\{[^}]*\}\}/g) ?? [];
+    for (const placeholder of used) expect(supported.has(placeholder), `${file}: ${placeholder}`).toBe(true);
+  }
+  // The same renderer feeds render-docs, so it must fill every supported placeholder.
+  const rendered = await renderDoc("index.html", { publicBaseUrl: "https://example.org", mailFromAddress: "bot@example.org" });
+  expect(rendered).not.toContain("{{");
+  expect(rendered).toContain(">example.org/agent.md<");
 });
 
 test("no served page contains a dash used as punctuation", async () => {
