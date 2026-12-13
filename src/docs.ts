@@ -11,6 +11,8 @@ export const DOC_FILES: Record<string, string> = {
   "/agent/v1.md": "agent/v1.md",
   "/agent/v1/skill.md": "agent/v1/skill.md",
   "/llms.txt": "llms.txt",
+  "/security": "security.html",
+  "/security.html": "security.html",
 };
 
 /**
@@ -23,14 +25,24 @@ export const RAW_FILES: Record<string, string> = {
 
 export const DOCS_DIR = new URL("../docs-site/", import.meta.url);
 
-/** Third-party logos shown on the homepage, served at /assets/logos/<name>. Only these extensions are ever served. */
-export const LOGO_DIR = "assets/logos/";
-const LOGO_TYPES: Record<string, string> = { ".png": "image/png", ".svg": "image/svg+xml", ".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg" };
+/** Images for the homepage, served at /assets/<path>. Only the extensions below are ever served. */
+export const ASSET_DIR = "assets/";
+const ASSET_TYPES: Record<string, string> = { ".png": "image/png", ".svg": "image/svg+xml", ".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg" };
+const SAFE_NAME = /^[a-z0-9][a-z0-9-]*\.[a-z]+$/;
 
-/** File names (not paths) of the logo assets that exist in docs-site/assets/logos/. */
-export async function logoFiles(): Promise<string[]> {
-  const names = await readdir(new URL(LOGO_DIR, DOCS_DIR));
-  return names.filter((n) => /^[a-z0-9][a-z0-9-]*\.[a-z]+$/.test(n) && LOGO_TYPES[n.slice(n.lastIndexOf("."))]).sort();
+/** Paths below docs-site/assets/ (one folder level at most, safe names only), e.g. `hero.png` and `logos/muse.svg`. */
+export async function assetFiles(): Promise<string[]> {
+  const out: string[] = [];
+  const typed = (name: string) => SAFE_NAME.test(name) && ASSET_TYPES[name.slice(name.lastIndexOf("."))] !== undefined;
+  for (const entry of await readdir(new URL(ASSET_DIR, DOCS_DIR), { withFileTypes: true })) {
+    if (entry.isFile() && typed(entry.name)) out.push(entry.name);
+    else if (entry.isDirectory() && /^[a-z0-9][a-z0-9-]*$/.test(entry.name)) {
+      for (const sub of await readdir(new URL(`${ASSET_DIR}${entry.name}/`, DOCS_DIR), { withFileTypes: true })) {
+        if (sub.isFile() && typed(sub.name)) out.push(`${entry.name}/${sub.name}`);
+      }
+    }
+  }
+  return out.sort();
 }
 
 export async function renderDoc(file: string, cfg: Pick<Config, "publicBaseUrl" | "mailFromAddress">): Promise<string> {
@@ -50,10 +62,10 @@ export async function mountDocs(app: Hono<AppEnv>, cfg: Config): Promise<void> {
     app.get(path, (c) => c.body(body, 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" }));
   }
   // An explicit allowlist read once at startup: each file gets its own route, so nothing else can be reached.
-  for (const name of await logoFiles()) {
-    const body = await readFile(new URL(LOGO_DIR + name, DOCS_DIR));
-    const type = LOGO_TYPES[name.slice(name.lastIndexOf("."))]!;
-    app.get(`/${LOGO_DIR}${name}`, (c) => c.body(body, 200, { "content-type": type, "cache-control": "public, max-age=86400" }));
+  for (const rel of await assetFiles()) {
+    const body = await readFile(new URL(ASSET_DIR + rel, DOCS_DIR));
+    const type = ASSET_TYPES[rel.slice(rel.lastIndexOf("."))]!;
+    app.get(`/${ASSET_DIR}${rel}`, (c) => c.body(body, 200, { "content-type": type, "cache-control": "public, max-age=86400" }));
   }
   const openapi = openApiDocument(cfg.publicBaseUrl);
   app.get("/openapi.json", (c) => c.json(openapi));

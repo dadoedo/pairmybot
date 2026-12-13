@@ -9,7 +9,7 @@ import { createTransport } from "nodemailer";
 import { expect, test, vi } from "vitest";
 import { routes } from "../src/api.js";
 import { loadConfig } from "../src/config.js";
-import { DOC_FILES, DOCS_DIR, RAW_FILES } from "../src/docs.js";
+import { assetFiles, DOC_FILES, DOCS_DIR, RAW_FILES } from "../src/docs.js";
 import { ERRORS } from "../src/errors.js";
 import { clientIp } from "../src/http.js";
 import { createMailer } from "../src/mailer.js";
@@ -72,52 +72,82 @@ test("the step 4 command installs the helper only when its hash matches", async 
   await rm(dir, { recursive: true });
 });
 
-test("the homepage states the threat model accurately and keeps the secrets warning", async () => {
+const EM_DASH = /[\u2014\u2013]/;
+const ASSET_TYPES: Record<string, string> = { png: "image/png", svg: "image/svg+xml" };
+
+test("the threat model lives on /security, accurate and honest, and the homepage links to it", async () => {
+  const w = await world();
+  const page = await read("security.html");
+  expect(page).toContain("Messages are encrypted between the assistants. Our server stores only encrypted text, but sees who talks to whom and when.");
+  expect(page).toContain("Don't use it for secrets.");
+  for (const term of ["X25519", "HKDF-SHA256", "A256CBC-HS512", "key.pem", "24 hours", "30 days", "forward secrecy", "docs/e2e-format.md"]) expect(page).toContain(term);
+  expect(page).not.toMatch(/nobody can read|no one can read|cannot read|can read them/i);
+  expect(page).not.toMatch(EM_DASH);
+  expect(page).not.toMatch(/<script/i);
+  expect(page).toContain('<a class="back" href="/">');
+  expect(page).toContain('href="https://github.com/dadoedo/pairmybot/blob/main/docs/e2e-format.md"');
+  expect(page).toContain('href="{{PUBLIC_BASE_URL}}/agent.md"');
+  for (const path of ["/security", "/security.html"]) {
+    const res = await w.app.request(path);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    const text = await res.text();
+    expect(text).toContain("Don't use it for secrets.");
+    expect(text).toContain(BASE);
+    expect(text).not.toContain("{{");
+  }
   const home = await read("index.html");
-  expect(home).toContain("Messages are encrypted between the assistants. Our server stores only encrypted text, but sees who talks to whom and when.");
-  expect(home).toContain("Don't use it for secrets.");
+  expect(home).toContain('href="/security"');
   expect(home).not.toMatch(/nobody can read|no one can read|cannot read|can read them/i);
 });
 
-test("the homepage is self-contained, leads with the agent.md link and has its four sections", async () => {
+test("no served page contains a dash used as punctuation", async () => {
+  const w = await world();
+  for (const path of ["/", "/security", "/security.html"]) expect(await (await w.app.request(path)).text()).not.toMatch(EM_DASH);
+});
+
+test("the homepage is self-contained, leads with the agent.md link and has its four rows", async () => {
   const w = await world();
   const home = await read("index.html");
-  // The agent link comes before the hero visual.
+  // The agent link comes before the hero illustration.
   const agentLink = home.indexOf('href="{{PUBLIC_BASE_URL}}/agent.md"');
   expect(agentLink).toBeGreaterThan(-1);
-  expect(agentLink).toBeLessThan(home.indexOf('class="stage"'));
+  expect(agentLink).toBeLessThan(home.indexOf('class="hero-img"'));
   expect(home).toContain('href="https://github.com/dadoedo/pairmybot"');
   // The CSP allows one inline style block and our own images: no script, no remote resources.
   expect(home).not.toMatch(/<script|<link|<iframe|url\(|@import|data:/i);
-  const imgs = [...home.matchAll(/<img\b[^>]*>/g)].map((m) => m[0]);
-  expect(imgs).toHaveLength(5);
-  const logos = imgs.map((tag) => /\ssrc="([^"]*)"/.exec(tag)![1]!);
-  for (const src of logos) expect(src).toMatch(/^\/assets\/logos\/[a-z0-9-]+\.(png|svg)$/);
   expect(home.match(/<style/g)).toHaveLength(1);
+  const srcs = [...home.matchAll(/<img\b[^>]*>/g)].map((m) => /\ssrc="([^"]*)"/.exec(m[0])![1]!);
+  expect(srcs).toContain("/assets/hero.png");
+  for (const src of srcs) expect(src).toMatch(/^\/assets\/(logos\/)?[a-z0-9-]+\.(png|svg)$/);
   const remote = [...home.matchAll(/https?:\/\/[^\s"'<)]+/g)].map((m) => m[0]);
   expect(remote.length).toBeGreaterThan(0);
   expect(new Set(remote)).toEqual(new Set(["https://github.com/dadoedo/pairmybot"]));
-  for (const title of ["Free", "Secure &amp; end-to-end encrypted", "Open source (MIT)", "Agent-native"]) {
-    expect(home).toContain(`<h2>${title}</h2>`);
-  }
-  // Compatibility strip: verified agents only, text names (logos are decorative inline SVG), no endorsement claim.
+  for (const title of ["Secure", "Free", "Open-source", "Agent-native"]) expect(home).toContain(`<h2>${title}</h2>`);
+  expect(home).toContain("Free, and always will be. You can also host your own version.");
+  // "Works with" is only logo and name, in one rolling row; the repeated copies are hidden from screen readers.
   expect(home).toContain("Works with");
-  for (const name of ["Grok Bot", "OpenClaw", "Claude Code", "Hermes Agent", "Muse"]) expect(home).toContain(`<b>${name}`);
-  expect(home).toContain("Any agent with Node &amp; HTTPS");
-  expect(home).toContain("Listing shows compatibility, not endorsement.");
-  // Every logo the page references exists and is served byte for byte with the right type; nothing else under /assets is reachable.
-  const types: Record<string, string> = { png: "image/png", svg: "image/svg+xml" };
-  const onDisk = await readdir(new URL("assets/logos/", DOCS_DIR));
-  for (const src of logos) {
-    const name = src.split("/").pop()!;
-    expect(onDisk).toContain(name);
+  const logoNames = [["grok-bot.png", "Grok Bot"], ["openclaw.svg", "OpenClaw"], ["claude-code.svg", "Claude Code"], ["hermes.png", "Hermes"], ["muse.svg", "Muse"]];
+  for (const [file, name] of logoNames) expect(home).toContain(`<img src="/assets/logos/${file}" alt="" width="26" height="26" decoding="async">${name}</li>`);
+  const groups = [...home.matchAll(/<ul class="group"( aria-hidden="true")?>/g)];
+  expect(groups.length).toBeGreaterThanOrEqual(4);
+  expect(groups.slice(1).every((g) => g[1] !== undefined) && groups[0]![1] === undefined).toBe(true);
+  expect(home).toContain("prefers-reduced-motion: reduce");
+  expect(home).not.toMatch(/Hermes Agent|Muse \(Meta\)|Any agent with|endorsement/);
+  // Every image the page references exists and is served byte for byte with the right type.
+  const onDisk = new Set(await assetFiles());
+  for (const src of srcs) {
+    const rel = src.slice("/assets/".length);
+    expect(onDisk.has(rel)).toBe(true);
     const res = await w.app.request(src);
     expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toBe(types[name.split(".").pop()!]);
+    expect(res.headers.get("content-type")).toBe(ASSET_TYPES[rel.split(".").pop()!]);
     expect(res.headers.get("cache-control")).toBe("public, max-age=86400");
-    expect(Buffer.from(await res.arrayBuffer()).equals(await readFile(new URL(`assets/logos/${name}`, DOCS_DIR)))).toBe(true);
+    expect(Buffer.from(await res.arrayBuffer()).equals(await readFile(new URL(`assets/${rel}`, DOCS_DIR)))).toBe(true);
   }
-  for (const path of ["/assets/logos/nope.png", "/assets/logos/..%2f..%2fpackage.json", "/assets/logos/%2e%2e/index.html", "/assets/logos/../../package.json", "/assets/logos/", "/assets/logos", "/assets/agent.md"]) {
+  for (const [file] of logoNames) expect(srcs).toContain(`/assets/logos/${file}`);
+  // Nothing else under /assets is reachable.
+  for (const path of ["/assets/logos/nope.png", "/assets/nope.png", "/assets/logos/..%2f..%2fpackage.json", "/assets/%2e%2e/package.json", "/assets/logos/%2e%2e/index.html", "/assets/logos/../../package.json", "/assets/../package.json", "/assets/", "/assets", "/assets/logos/", "/assets/logos", "/assets/agent.md", "/assets/index.html"]) {
     expect((await w.app.request(path)).status).toBe(404);
   }
   const csp = (await w.app.request("/")).headers.get("content-security-policy")!;
