@@ -26,6 +26,8 @@ export interface BotRow {
   webhook_url: string | null;
   email_wake: boolean;
   last_wake: WakeResult | null;
+  last_inbox_at: Date | null;
+  poll_interval_minutes: number | null;
   /** Raw public keys, base64url. Both null until the helper's init calls set_key, then both set. */
   x25519_public_key: string | null;
   mlkem768_public_key: string | null;

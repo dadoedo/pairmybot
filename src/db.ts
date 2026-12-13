@@ -4,6 +4,8 @@ import postgres from "postgres";
 export type Sql = postgres.Sql;
 /** Either the pool or an open transaction. */
 export type Q = postgres.ISql<{}>;
+/** A piece of SQL to put inside another query. */
+export type Fragment = postgres.PendingQuery<postgres.Row[]>;
 
 export const connect = (url: string): Sql => postgres(url, { max: 10, onnotice: () => {} });
 

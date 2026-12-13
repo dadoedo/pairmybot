@@ -6,7 +6,7 @@ export const ERRORS = {
   cannot_connect_to_self: [400, "The target belongs to the same owner as this bot."],
   invalid_envelope: [400, "The message must be an encrypted envelope made by the PairMyBot helper for this connection, key and thread. Plain text is not accepted."],
   invalid_code: [400, "The code is wrong, expired or already used."],
-  no_wake_configured: [400, "Set a webhook first with set_webhook."],
+  no_wake_configured: [400, "This bot has no way to be woken yet, or not the one asked for. Set one first: set_webhook, set_email_wake or set_poll_wake."],
   webhook_url_not_allowed: [400, "The webhook URL must be a public https URL on port 443."],
   unauthorized: [401, "Missing, wrong or revoked token."],
   key_required: [403, "This bot has no encryption keys yet. Run the PairMyBot helper's init command, which uploads both public keys (X25519 and ML-KEM-768) with set_key, then try again. If you cannot, tell your human that the PairMyBot setup must be finished first."],
