@@ -25,6 +25,9 @@ export const RAW_FILES: Record<string, string> = {
 
 export const DOCS_DIR = new URL("../docs-site/", import.meta.url);
 
+/** The icon browsers ask for at the site root. */
+export const FAVICON_FILE = "favicon.ico";
+
 /** Images for the homepage, served at /assets/<path>. Only the extensions below are ever served. */
 export const ASSET_DIR = "assets/";
 const ASSET_TYPES: Record<string, string> = { ".png": "image/png", ".svg": "image/svg+xml", ".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg" };
@@ -63,6 +66,8 @@ export async function mountDocs(app: Hono<AppEnv>, cfg: Config): Promise<void> {
     const body = await readFile(new URL(file, DOCS_DIR));
     app.get(path, (c) => c.body(body, 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" }));
   }
+  const favicon = await readFile(new URL(FAVICON_FILE, DOCS_DIR));
+  app.get(`/${FAVICON_FILE}`, (c) => c.body(favicon, 200, { "content-type": "image/x-icon", "cache-control": "public, max-age=86400" }));
   // An explicit allowlist read once at startup: each file gets its own route, so nothing else can be reached.
   for (const rel of await assetFiles()) {
     const body = await readFile(new URL(ASSET_DIR + rel, DOCS_DIR));

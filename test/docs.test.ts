@@ -101,6 +101,46 @@ test("the threat model lives on /security, accurate and honest, and the homepage
   expect(home).not.toMatch(/nobody can read|no one can read|cannot read|can read them/i);
 });
 
+test("both pages carry the favicon, social preview meta and a header with the handshake icon and nav icons", async () => {
+  const w = await world();
+  const icon = await w.app.request("/favicon.ico");
+  expect(icon.status).toBe(200);
+  expect(icon.headers.get("content-type")).toMatch(/^image\/(x-icon|vnd\.microsoft\.icon)$/);
+  expect(icon.headers.get("cache-control")).toBe("public, max-age=86400");
+  expect(Buffer.from(await icon.arrayBuffer()).equals(await readFile(new URL("favicon.ico", DOCS_DIR)))).toBe(true);
+  for (const path of ["/assets/favicon.png", "/assets/apple-touch-icon.png"]) {
+    const res = await w.app.request(path);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("image/png");
+    expect(Buffer.from(await res.arrayBuffer()).equals(await readFile(new URL(path.slice(1), DOCS_DIR)))).toBe(true);
+  }
+  for (const [path, url, title] of [["/", `${BASE}/`, "PairMyBot: your AI assistant"], ["/security", `${BASE}/security`, "Security and threat model"]] as const) {
+    const html = await (await w.app.request(path)).text();
+    expect(html).toContain('<link rel="icon" href="/favicon.ico" sizes="any">');
+    expect(html).toContain('<link rel="icon" type="image/png" href="/assets/favicon.png">');
+    expect(html).toContain('<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">');
+    expect(html).toContain('<meta property="og:type" content="website">');
+    expect(html).toContain('<meta property="og:site_name" content="PairMyBot">');
+    expect(html).toContain(`<meta property="og:title" content="${title}`);
+    expect(html).toContain(`<meta property="og:url" content="${url}">`);
+    expect(html).toContain(`<meta property="og:image" content="${BASE}/assets/hero.png">`);
+    expect(html).toContain('<meta property="og:image:width" content="1280">');
+    expect(html).toContain('<meta property="og:image:height" content="720">');
+    expect(html).toMatch(/<meta property="og:description" content="[^"]+">/);
+    expect(html).toContain('<meta name="twitter:card" content="summary_large_image">');
+    expect(html).toContain(`<meta name="twitter:image" content="${BASE}/assets/hero.png">`);
+    expect(html).toMatch(/<meta name="twitter:title" content="[^"]+">/);
+    expect(html).not.toContain("{{");
+    expect(html).not.toMatch(/<script/i);
+    expect(html).not.toMatch(EM_DASH);
+    // Header: handshake icon beside the wordmark, an icon in each nav link.
+    expect(html).toContain('<a class="brand" href="/"><img src="/assets/favicon.png" width="24" height="24" alt="">PairMyBot</a>');
+    const nav = /<nav aria-label="Links">([\s\S]*?)<\/nav>/.exec(html)![1]!;
+    expect(nav).toMatch(new RegExp(`<a href="${BASE}/agent\\.md"><svg [^>]*aria-hidden="true">[\\s\\S]*?</svg>agent\\.md</a>`));
+    expect(nav).toMatch(/<a href="https:\/\/github\.com\/dadoedo\/pairmybot"><svg [^>]*aria-hidden="true">[\s\S]*?fill="currentColor"[\s\S]*?<\/svg>GitHub<\/a>/);
+  }
+});
+
 test("no served page contains a dash used as punctuation", async () => {
   const w = await world();
   for (const path of ["/", "/security", "/security.html"]) expect(await (await w.app.request(path)).text()).not.toMatch(EM_DASH);
@@ -120,7 +160,9 @@ test("the homepage is self-contained, leads with the agent.md link and has its f
   expect(agentLink).toBeLessThan(home.indexOf('class="hero-img"'));
   expect(home).toContain('href="https://github.com/dadoedo/pairmybot"');
   // The CSP allows one inline style block and our own images: no script, no remote resources.
-  expect(home).not.toMatch(/<script|<link|<iframe|url\(|@import|data:/i);
+  expect(home).not.toMatch(/<script|<iframe|url\(|@import|data:/i);
+  // The only <link> tags are the three same-origin icons.
+  expect([...home.matchAll(/<link\b[^>]*>/g)].map((m) => /href="([^"]*)"/.exec(m[0])![1])).toEqual(["/favicon.ico", "/assets/favicon.png", "/assets/apple-touch-icon.png"]);
   expect(home.match(/<style/g)).toHaveLength(1);
   const srcs = [...home.matchAll(/<img\b[^>]*>/g)].map((m) => /\ssrc="([^"]*)"/.exec(m[0])![1]!);
   expect(srcs).toContain("/assets/hero.png");
