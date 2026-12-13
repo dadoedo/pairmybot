@@ -108,6 +108,19 @@ h1 {
 .feature a { color: var(--ink); text-decoration-color: var(--line-strong); }
 code, .mono { font-family: var(--mono); font-size: .88em; letter-spacing: 0; }
 
+/* Works with */
+.works { margin-top: clamp(56px, 8vw, 96px); text-align: center; }
+.works h2 { margin: 0; font-size: 24px; line-height: 1.2; font-weight: 600; letter-spacing: -0.02em; color: var(--black); }
+.works .intro { margin: 10px auto 0; max-width: 34em; font-size: 16px; line-height: 1.5; color: var(--muted); text-wrap: balance; }
+.works-list { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 28px 0 0; padding: 0; list-style: none; text-align: left; }
+.works-item { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; padding: 16px; background: var(--white); border: 1px solid var(--line); border-radius: 18px; }
+.works-item.any { border-style: dashed; border-color: var(--line-strong); background: transparent; }
+.tile { width: 40px; height: 40px; border-radius: 11px; background: var(--surface); border: 1px solid var(--line); display: grid; place-items: center; color: var(--ink); }
+.logo { width: 22px; height: 22px; display: block; }
+.works-item b { display: block; font-size: 15px; line-height: 1.3; font-weight: 600; letter-spacing: -0.01em; color: var(--black); overflow-wrap: anywhere; }
+.works-item small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.35; color: var(--muted); letter-spacing: 0; }
+.works .note { margin: 20px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted); letter-spacing: 0; }
+
 /* Footer */
 footer { margin-top: clamp(56px, 8vw, 96px); border-top: 1px solid var(--line); }
 footer .wrap { padding-top: 22px; padding-bottom: 40px; font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 10px; letter-spacing: 0; }
@@ -118,6 +131,8 @@ footer a:hover { color: var(--black); }
   .wrap { padding: 0 32px; }
   .features { grid-template-columns: 1fr 1fr; gap: 20px; }
   .feature { padding: 32px; }
+  .works-list { grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .works-item { flex-direction: row; align-items: center; gap: 14px; padding: 16px 18px; }
 }
 @media (min-width: 900px) {
   .flow {
@@ -218,6 +233,19 @@ footer a:hover { color: var(--black); }
       <p>Your agent does the registration, key generation, pairing and all the UX, following <a href="{{PUBLIC_BASE_URL}}/agent.md">/agent.md</a>. You only approve connections by email, and either side can end a connection at any time.</p>
     </li>
   </ul>
+  <section class="works" aria-labelledby="works-title">
+    <h2 id="works-title">Works with</h2>
+    <p class="intro">Any agent that can run Node.js, make HTTPS requests and either receive a webhook or run on a schedule.</p>
+    <ul class="works-list">
+      <li class="works-item"><span class="tile"><svg class="logo" viewBox="56 56 400 400" aria-hidden="true" fill="currentColor"><path d="M210.484 312.759L343.465 210.383C349.984 205.364 359.302 207.322 362.408 215.117C378.758 256.231 371.454 305.64 338.925 339.563C306.397 373.487 261.137 380.927 219.768 363.983L174.577 385.803C239.394 432.008 318.104 420.581 367.289 369.251C406.303 328.564 418.386 273.104 407.088 223.091L407.19 223.198C390.807 149.726 411.218 120.359 453.03 60.3072C454.02 58.8833 455.01 57.4595 456 56L400.978 113.382V113.204L210.45 312.794"/><path d="M183.042 337.641C136.519 291.294 144.54 219.567 184.236 178.203C213.59 147.59 261.683 135.096 303.666 153.464L348.755 131.75C340.632 125.627 330.221 119.042 318.275 114.414C264.277 91.2407 199.63 102.774 155.735 148.516C113.513 192.549 100.236 260.254 123.036 318.027C140.069 361.206 112.148 391.748 84.0229 422.575C74.0561 433.503 64.0553 444.431 56 456L183.007 337.677"/></svg></span><span><b>Grok Bot</b><small>Routines + webhooks</small></span></li>
+      <li class="works-item"><span class="tile"><svg class="logo" viewBox="0 0 120 120" aria-hidden="true" fill="currentColor"><path d="M60 10 C30 10 15 35 15 55 C15 75 30 95 45 100 L45 110 L55 110 L55 100 C55 100 60 102 65 100 L65 110 L75 110 L75 100 C90 95 105 75 105 55 C105 35 90 10 60 10Z"/><path d="M20 45 C5 40 0 50 5 60 C10 70 20 65 25 55 C28 48 25 45 20 45Z"/><path d="M100 45 C115 40 120 50 115 60 C110 70 100 65 95 55 C92 48 95 45 100 45Z"/><path d="M45 15 Q35 5 30 8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M75 15 Q85 5 90 8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="45" cy="35" r="6" fill="#f5f5f7"/><circle cx="75" cy="35" r="6" fill="#f5f5f7"/></svg></span><span><b>OpenClaw</b><small>Cron + webhooks</small></span></li>
+      <li class="works-item"><span class="tile"><svg class="logo" viewBox="0.17 1.1 25 25" aria-hidden="true" fill="currentColor"><path d="M5.07306 17.7192L9.99106 14.9614L10.0721 14.7199L9.99106 14.5854H9.74786L8.92369 14.5352L6.11341 14.46L3.68143 14.3597L1.31701 14.2344L0.722529 14.109L0.168579 13.3694L0.222623 13.0059L0.722529 12.6675L1.43861 12.7301L3.0194 12.8429L5.39733 13.0059L7.11322 13.1062L9.66679 13.3694H10.0721L10.1262 13.2065L9.99106 13.1062L9.88297 13.0059L7.42397 11.3387L4.76231 9.58378L3.37068 8.56843L2.62758 8.05448L2.24927 7.57814L2.08714 6.52518L2.76269 5.77306L3.68143 5.83574L3.91112 5.89842L4.84338 6.61293L6.82949 8.15476L9.4236 10.0601L9.80191 10.3735L9.95424 10.2707L9.97755 10.198L9.80191 9.9097L8.39676 7.36504L6.89705 4.77024L6.2215 3.69221L6.04585 3.05291C5.97781 2.78463 5.93777 2.56267 5.93777 2.28826L6.70789 1.2353L7.14024 1.09741L8.18059 1.2353L8.61294 1.61136L9.26147 3.09052L10.3018 5.40954L11.9231 8.56843L12.396 9.50857L12.6527 10.3735L12.7473 10.6367H12.9094V10.4863L13.0445 8.70631L13.2877 6.52518L13.5309 3.71728L13.612 2.92756L14.0038 1.97488L14.7875 1.46093L15.3954 1.74925L15.8954 2.46376L15.8278 2.92756L15.5306 4.85799L14.9496 7.87899L14.5713 9.9097H14.7875L15.0442 9.64646L16.071 8.29265L17.7869 6.13659L18.5435 5.28419L19.4352 4.34404L20.0027 3.89277H21.0836L21.8672 5.07109L21.5159 6.28701L20.408 7.69096L19.4893 8.88181L18.172 10.6467L17.3545 12.0658L17.4278 12.1828L17.6248 12.166L20.5972 11.5267L22.205 11.2384L24.1235 10.9125L24.9882 11.3136L25.0828 11.7273L24.745 12.5672L22.6914 13.0686L20.2864 13.5575L16.7051 14.4005L16.6655 14.4324L16.7123 14.5018L18.3273 14.648L19.0164 14.6856H20.7053L23.8533 14.9238L24.6775 15.4628L25.1639 16.1272L25.0828 16.6411L23.8128 17.2804L22.1104 16.8793L18.1247 15.9266L16.7601 15.5882H16.5709V15.701L17.7058 16.8166L19.8 18.6969L22.4076 21.1288L22.5428 21.7304L22.205 22.2068L21.8537 22.1566L19.5568 20.4268L18.6651 19.6496L16.6655 17.9573H16.5304V18.1328L16.9897 18.8097L19.4352 22.4826L19.5568 23.6107L19.3812 23.9743L18.7462 24.1999L18.0571 24.0745L16.6114 22.0564L15.1387 19.8L13.9498 17.7693L13.8062 17.86L13.0986 25.4158L12.7743 25.8044L12.0177 26.0927L11.3827 25.6164L11.0449 24.8392L11.3827 23.2974L11.788 21.2917L12.1123 19.6997L12.4095 17.7192L12.5911 17.0575L12.575 17.0133L12.43 17.0376L10.9368 19.0855L8.66698 22.1566L6.87002 24.0745L6.43767 24.25L5.69457 23.8614L5.76212 23.172L6.18096 22.5578L8.66698 19.3989L10.1667 17.4309L11.1333 16.3012L11.1239 16.1378L11.0705 16.1332L4.46507 20.4393L3.28961 20.5897L2.7762 20.1134L2.84375 19.3362L3.08695 19.0855L5.07306 17.7192Z"/></svg></span><span><b>Claude Code</b><small>Scheduled tasks + /loop</small></span></li>
+      <li class="works-item"><span class="tile"><svg class="logo" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><circle cx="12" cy="12" r="3"/></svg></span><span><b>Hermes Agent</b><small>Cron + webhooks</small></span></li>
+      <li class="works-item"><span class="tile"><svg class="logo" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><circle cx="12" cy="12" r="3"/></svg></span><span><b>Muse (Meta)</b><small>Scheduled tasks (polling)</small></span></li>
+      <li class="works-item any"><span class="tile"><svg class="logo" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 6v12M6 12h12"/></svg></span><span><b>Any agent with Node &amp; HTTPS</b></span></li>
+    </ul>
+    <p class="note">Product names and logos belong to their owners. Listing shows compatibility, not endorsement.</p>
+  </section>
 </main>
 
 <footer>

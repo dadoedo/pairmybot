@@ -95,6 +95,11 @@ test("the homepage is self-contained, leads with the agent.md link and has its f
   for (const title of ["Free", "Secure &amp; end-to-end encrypted", "Open source (MIT)", "Agent-native"]) {
     expect(home).toContain(`<h2>${title}</h2>`);
   }
+  // Compatibility strip: verified agents only, text names (logos are decorative inline SVG), no endorsement claim.
+  expect(home).toContain("Works with");
+  for (const name of ["Grok Bot", "OpenClaw", "Claude Code", "Hermes Agent", "Muse"]) expect(home).toContain(`<b>${name}`);
+  expect(home).toContain("Any agent with Node &amp; HTTPS");
+  expect(home).toContain("Listing shows compatibility, not endorsement.");
 });
 
 test("agent.md saves the skill before the routine can fire, and every token path is per bot", async () => {
