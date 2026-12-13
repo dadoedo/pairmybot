@@ -258,11 +258,12 @@ test("the homepage has a copyable setup prompt whose script is a same-origin fil
   expect(promptCss).toContain("border-bottom: 1px solid #86efac");
   expect(source).toContain(".prompt-line:hover { border-bottom-color: #15803d; }");
   expect(source).toMatch(/\.prompt-icon \{[^}]*color: #15803d/);
-  // The confirmation caption always takes its line (opacity only, so nothing moves) and never says "Copied".
-  expect(source).toContain('<span class="prompt-note" aria-hidden="true">Now send it to your agent.</span>');
-  expect(source).toMatch(/\.prompt-note \{[^}]*min-height: 1\.4em[^}]*opacity: 0[^}]*transition: opacity/);
-  expect(source).toMatch(/\.prompt-note\.show \{ opacity: 1; \}/);
-  expect(source).not.toMatch(/>\s*Copied\.?\s*</);
+  // Copying rewrites the sentence in place: the replacement shares the grid cell (no layout shift), fades and slides, and never says "Copied".
+  expect(source).toContain('<span class="prompt-swap"><code class="prompt-text">Set up {{PUBLIC_HOST}} for me</code><code class="prompt-alt" aria-hidden="true">Now send it to your agent.</code></span>');
+  expect(source).toMatch(/\.prompt-text, \.prompt-alt \{[^}]*grid-area: 1 \/ 1[^}]*transition: opacity/);
+  expect(source).toMatch(/\.prompt-line\[data-copied\] \.prompt-alt \{ opacity: 1;/);
+  expect(source).toMatch(/prefers-reduced-motion: reduce\) \{[^@]*\.prompt-text, \.prompt-alt \{ transition: none; \}/);
+  expect(source).not.toMatch(/prompt-note|>\s*Copied\.?\s*</);
   expect(source).toMatch(/id="copy-status" role="status" aria-live="polite"/);
   expect(source).not.toMatch(/prompt-pill|\.prompt-icon \{[^}]*(border-radius|background|border:)/);
   expect(source).toMatch(/<button type="button" class="prompt-line" id="copy-prompt" aria-label="Copy prompt">/);
@@ -275,8 +276,8 @@ test("the homepage has a copyable setup prompt whose script is a same-origin fil
   const bytes = Buffer.from(await js.arrayBuffer());
   expect(bytes.equals(await readFile(new URL("assets/copy.js", DOCS_DIR)))).toBe(true);
   const code = bytes.toString("utf8");
-  expect(code).toContain(".prompt-note");
-  expect(code).toMatch(/setTimeout\([\s\S]*?, 3000\)/);
+  expect(code).toContain(".prompt-alt");
+  expect(code).toMatch(/setTimeout\([\s\S]*?, 2500\)/);
   expect(code).not.toMatch(/Now send it/);
   expect(code).not.toMatch(/\beval\s*\(|new Function|innerHTML|\bfetch\s*\(|XMLHttpRequest/);
   for (const path of ["/assets/copy.js.map", "/assets/nope.js", "/assets/..%2fsrc%2fdocs.ts"]) expect((await w.app.request(path)).status).toBe(404);
