@@ -304,24 +304,28 @@ function loadBot(env, args) {
 const STATE_VERSION = 2;
 const statePath = (bot) => join(bot.dir, "state.json");
 
+/**
+ * Reads state.json. Anything that is not a readable version 2 file (there never was another version)
+ * is set aside as state.json.bak-TIMESTAMP and replaced by an empty state, so the helper never crashes
+ * on it. Pins are then learned again; a known contact with a new key still asks the human.
+ */
 function loadState(bot) {
-  const state = readJson(statePath(bot), { v: STATE_VERSION, connections: {}, contacts: {} });
-  for (const pin of Object.values(state.connections)) {
-    if (state.v !== STATE_VERSION) upgradePin(pin);
-    pin.seen = new Map(pin.seen);
+  const path = statePath(bot);
+  const empty = () => ({ v: STATE_VERSION, connections: {}, contacts: {} });
+  if (!existsSync(path)) return empty();
+  try {
+    const state = JSON.parse(readFileSync(path, "utf8"));
+    const isObject = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+    if (state?.v !== STATE_VERSION || !isObject(state.connections) || !isObject(state.contacts)) throw new Error("not version 2");
+    for (const pin of Object.values(state.connections)) {
+      if (!isObject(pin) || !isObject(pin.threads) || !Array.isArray(pin.seen)) throw new Error("not version 2");
+      pin.seen = new Map(pin.seen);
+    }
+    return state;
+  } catch {
+    renameSync(path, `${path}.bak-${Date.now()}`);
+    return empty();
   }
-  state.v = STATE_VERSION;
-  return state;
-}
-
-/** Version 1 kept `seen` as { KEY: MESSAGE_ID } and threads as { THREAD_ID: MESSAGE_ID | "own:MESSAGE_ID" }. */
-function upgradePin(pin) {
-  const old = Object.entries(pin.seen ?? {});
-  const keyOf = (id) => old.find(([, seenId]) => seenId === id)?.[0];
-  for (const [thread, v] of Object.entries(pin.threads ?? {})) {
-    pin.threads[thread] = v.startsWith("own:") ? "own:legacy" : keyOf(v) ? `peer:${keyOf(v)}` : `peer-legacy:${v}`;
-  }
-  pin.seen = old.map(([key, id]) => [key, [id]]);
 }
 
 function saveState(bot, state) {

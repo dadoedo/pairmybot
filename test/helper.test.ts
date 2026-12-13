@@ -371,3 +371,30 @@ test("overlapping helper runs keep each other's pins; a stale lock left by a cra
   expect((await s.D(["safety-code", "--connection", ids[0]!])).code).toBe(0);
   expect(await readdir(join(s.dh, "assistant"))).not.toContain("state.lock");
 });
+
+test("a state file that is not version 2 is set aside and replaced by an empty state, without crashing", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const s = await twoSides(w);
+  await w.register("p0@agents.example", "p0@example.net", "peer-0");
+  const id = await s.connectTo("p0@example.net", "p0@agents.example");
+  const dir = join(s.dh, "assistant");
+  const invalid = [
+    JSON.stringify({ connections: { [id]: { threads: { t: "m" }, seen: { "12345678": "m" } } }, contacts: {} }), // no version
+    JSON.stringify({ v: 1, connections: {}, contacts: {} }),
+    JSON.stringify({ v: 2, connections: { [id]: { threads: {}, seen: {} } }, contacts: {} }), // wrong shape
+    "{not json",
+  ];
+  for (const [i, text] of invalid.entries()) {
+    await writeFile(join(dir, "state.json"), text);
+    const run = await s.D(["safety-code", "--connection", id]);
+    expect(run.code, `case ${i}`).toBe(0);
+    const state = JSON.parse(await readFile(join(dir, "state.json"), "utf8"));
+    expect(state.v).toBe(2);
+    expect(Object.keys(state.connections)).toEqual([id]);
+    expect(state.connections[id].seen).toEqual([]);
+    const backups = (await readdir(dir)).filter((f) => f.startsWith("state.json.bak-"));
+    expect(backups, `case ${i}`).toHaveLength(i + 1);
+    const kept = await Promise.all(backups.map((f) => readFile(join(dir, f), "utf8")));
+    expect(kept).toContain(text);
+  }
+});

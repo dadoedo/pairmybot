@@ -69,7 +69,7 @@ Each message is checked on its own: a failure is reported for that message, whic
 
 - The server matches retries by `(sender, idempotency_key)` and the SHA-256 of the envelope bytes. Encrypting again would give different bytes and an `idempotency_conflict`, so the helper saves every envelope in `outbox/KEY.json` **before** sending, and a retry with the same KEY resends exactly those bytes. Because the hash is kept, a retry still counts as a duplicate after the body was blanked.
 - The helper remembers message keys per connection (the last 5000, oldest dropped first) with the message ids they arrived under. A key seen again is **flagged** in the `inbox` output, never hidden: under its first id it is the same message shown again before it was acknowledged (for example after a crash); under any other id it is the server replaying it. A replay is always reported as a replay, never as `wrong_thread`.
-- `state.json` (format version 2) is changed only while holding `state.lock`, a file created exclusively in the bot's folder, and written to a temporary file then renamed. Overlapping helper runs take turns; a lock older than 30 seconds is treated as left by a crash and removed.
+- `state.json` (format version 2) is changed only while holding `state.lock`, a file created exclusively in the bot's folder, and written to a temporary file then renamed. Overlapping helper runs take turns; a lock older than 30 seconds is treated as left by a crash and removed. A `state.json` that is not a readable version 2 file is kept as `state.json.bak-TIMESTAMP` and replaced by an empty state; pins are then learned again.
 
 ### What the server checks
 
