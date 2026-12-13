@@ -135,3 +135,26 @@ test("bodies are blanked 24 hours after the ack, rows stay; a retry of a blanked
   // The blanked row still counts towards the rate limits.
   expect(await sql`select count(*)::int as n from messages where connection_id = ${id}`).toEqual([{ n: 2 }]);
 });
+
+test("set_key replace racing with activation never deadlocks and never leaves an active connection with the old key", { timeout: 60_000 }, async () => {
+  const w = await world({ invitesPerOwnerPerDay: 50, invitesPerRecipientPerDay: 50 });
+  const david = await w.register(DAVID_BOT, DAVID);
+  await w.register(RENE_BOT, RENE, "helper");
+  await sql`update bots set owner_confirmed_at = now() where agent_email = ${RENE_BOT}`;
+  const [reneBot] = await sql`select id from bots where agent_email = ${RENE_BOT}`;
+  for (let i = 0; i < 8; i++) {
+    const id = (await w.request(david, RENE)).body.connection.id as string;
+    await w.page(w.link(DAVID), { action: "approve" });
+    const fresh = newKey();
+    // David's bot replaces its key while René approves: the approval locks the connection, then the bots.
+    const [approved, replaced] = await Promise.all([
+      w.page(w.link(RENE), { action: "approve", bot: reneBot!.id }),
+      w.api("set_key", { token: david, body: { public_key: fresh, replace: true } }),
+    ]);
+    expect([approved.status, replaced.status], `round ${i}`).toEqual([200, 200]);
+    const [c] = await sql`select status, requester_public_key from connections where id = ${id}`;
+    // Whichever ran first, the replacement closes the connection: it never stays active on the old key.
+    expect(["revoked", "cancelled"], `round ${i}`).toContain(c!.status);
+    expect(c!.requester_public_key === null || c!.requester_public_key !== fresh).toBe(true);
+  }
+});

@@ -6,7 +6,7 @@ import {
 } from "./connections.js";
 import type { Ctx } from "./context.js";
 import { sha256 } from "./crypto.js";
-import type { Q } from "./db.js";
+import { withRetry, type Q } from "./db.js";
 import { clientIp, type AppEnv } from "./http.js";
 import { HOUR, tryHit } from "./limits.js";
 import { PURPOSES, type ConnectionRow } from "./model.js";
@@ -203,16 +203,6 @@ async function act(ctx: Ctx, tx: Q, v: View, action: string, pickedBot: string):
   }
 }
 
-/** Two owners and their bots can touch the same rows at once; a deadlock victim is simply run again. */
-async function withRetry<T>(run: () => Promise<T>): Promise<T> {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await run();
-    } catch (err) {
-      if ((err as { code?: string }).code !== "40P01" || attempt === 3) throw err;
-    }
-  }
-}
 
 async function tooMany(c: Context, ctx: Ctx): Promise<boolean> {
   return (await tryHit(ctx.sql, `page:${clientIp(c, ctx.cfg)}`, ctx.cfg.limits.pagePostsPerIpPerHour, HOUR)) > 0;

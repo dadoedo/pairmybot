@@ -7,6 +7,22 @@ export type Q = postgres.ISql<{}>;
 
 export const connect = (url: string): Sql => postgres(url, { max: 10, onnotice: () => {} });
 
+/**
+ * Lock order: connection rows first, then bot rows. The consent pages and claim_invite lock the
+ * connection and then the bots (activate), and set_key locks the bot's connections before the bot.
+ * Two owners and their bots can still touch the same rows at once in rarer paths (blocking, disabling);
+ * a deadlock victim is simply run again.
+ */
+export async function withRetry<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await run();
+    } catch (err) {
+      if ((err as { code?: string }).code !== "40P01" || attempt === 3) throw err;
+    }
+  }
+}
+
 const DIR = new URL("../migrations/", import.meta.url);
 
 export async function migrate(sql: Sql): Promise<void> {

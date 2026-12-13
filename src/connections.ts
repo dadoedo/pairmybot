@@ -1,6 +1,6 @@
 import { logEvent, type Ctx } from "./context.js";
 import { hashCode, randomCode, randomPhrase } from "./crypto.js";
-import type { Q } from "./db.js";
+import { withRetry, type Q } from "./db.js";
 import { isValidPublicKey, keyInfo } from "./e2e.js";
 import { inboxKey } from "./emailaddr.js";
 import { isSuppressed, sendRequesterConsent, sendTargetConsent } from "./emails.js";
@@ -324,7 +324,10 @@ export async function disableBot(tx: Q, botId: string): Promise<void> {
  */
 export async function setKey(ctx: Ctx, bot: BotRow, input: { public_key: string; replace: boolean }) {
   if (!isValidPublicKey(input.public_key)) throw new ApiError("invalid_request", { fields: ["public_key"] });
-  return ctx.sql.begin(async (tx) => {
+  return withRetry(() => ctx.sql.begin(async (tx) => {
+    // Connections before the bot, the same order as activate(): see withRetry in db.ts.
+    await tx`select id from connections where (requester_bot_id = ${bot.id} or target_bot_id = ${bot.id})
+      and status in ${tx(LIVE)} order by id for update`;
     const [row] = await tx<{ public_key: string | null }[]>`
       select public_key from bots where id = ${bot.id} and status = 'active' for update`;
     if (!row) throw new ApiError("unauthorized");
@@ -334,7 +337,7 @@ export async function setKey(ctx: Ctx, bot: BotRow, input: { public_key: string;
     const closed = row.public_key ? await closeAllOf(tx, bot.id) : 0;
     await tx`update bots set public_key = ${input.public_key}, key_set_at = now() where id = ${bot.id}`;
     return result(row.public_key !== null, closed);
-  });
+  }));
 }
 
 export async function listConnections(ctx: Ctx, bot: BotRow, input: { status?: "pending" | "active" | "closed" }) {
