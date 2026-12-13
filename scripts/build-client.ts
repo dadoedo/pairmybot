@@ -1,5 +1,5 @@
-// Builds the served helper, docs-site/agent/v2/pairmybot.mjs, from clients/pairmybot.src.mjs.
-// Earlier versions (docs-site/agent/v1/) are published and frozen: they are never rebuilt, only pinned by their .sha256 file.
+// Builds the served helper, docs-site/agent/v3/pairmybot.mjs, from clients/pairmybot.src.mjs.
+// Earlier versions (docs-site/agent/v1/, docs-site/agent/v2/) are published and frozen: they are never rebuilt, only pinned by their .sha256 file.
 // esbuild bundles the audited @noble/post-quantum ML-KEM code into the one file, so agents run it
 // with plain node (18 or newer) and no npm install. The output is deterministic for a given
 // package-lock.json, and CI rebuilds it to check that the committed file matches the source.
@@ -11,7 +11,7 @@ import { build } from "esbuild";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const ENTRY = "clients/pairmybot.src.mjs";
-export const OUTFILE = "docs-site/agent/v2/pairmybot.mjs";
+export const OUTFILE = "docs-site/agent/v3/pairmybot.mjs";
 /** Every package that ends up in the bundle, with its licence reproduced in the banner. */
 const BUNDLED = ["@noble/post-quantum", "@noble/hashes"];
 

@@ -2,7 +2,7 @@ import { createCipheriv, createHash, createHmac, createPrivateKey, createPublicK
 import { readFileSync } from "node:fs";
 import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
 import { describe, expect, test } from "vitest";
-import * as h from "../docs-site/agent/v2/pairmybot.mjs";
+import * as h from "../docs-site/agent/v3/pairmybot.mjs";
 import {
   invalidKeyFields, isValidMlKem768PublicKey, isValidX25519PublicKey, keyFingerprint, parseEnvelope as serverParse,
 } from "../src/e2e.js";

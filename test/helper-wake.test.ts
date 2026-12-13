@@ -7,11 +7,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { afterEach, expect, test, vi } from "vitest";
-import * as h from "../docs-site/agent/v2/pairmybot.mjs";
+import * as h from "../docs-site/agent/v3/pairmybot.mjs";
 import { SIGNATURE_HEADER } from "../src/webhook.js";
 import { DAVID, DAVID_BOT, sql, world } from "./harness.js";
 
-const HELPER = fileURLToPath(new URL("../docs-site/agent/v2/pairmybot.mjs", import.meta.url));
+const HELPER = fileURLToPath(new URL("../docs-site/agent/v3/pairmybot.mjs", import.meta.url));
 const URL_ = "https://hooks.example.com/r/1";
 
 const cleanups: (() => Promise<unknown>)[] = [];

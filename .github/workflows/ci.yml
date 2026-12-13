@@ -45,7 +45,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      # Every published helper keeps working: the current one and the frozen ones bots may still run.
+      - run: node test/standalone-smoke.mjs docs-site/agent/v3/pairmybot.mjs
       - run: node test/standalone-smoke.mjs docs-site/agent/v2/pairmybot.mjs
+      - run: node test/standalone-smoke.mjs docs-site/agent/v1/pairmybot.mjs
 
   # The production image must build on every change; nothing is pushed here.
   docker:

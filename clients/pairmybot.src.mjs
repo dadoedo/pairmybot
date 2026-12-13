@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// PairMyBot helper, version 2, message format 2. Node.js 18 or newer, no npm install. MIT licence.
+// PairMyBot helper, version 3, message format 2. Node.js 18 or newer, no npm install. MIT licence.
 //
 // It encrypts and decrypts PairMyBot messages, so the assistant that runs it never handles keys or
 // ciphertext. Every message is encrypted with hybrid post-quantum encryption: X25519 together with
 // ML-KEM-768 (FIPS 203). The format is described in docs/e2e-format.md of the PairMyBot repository.
 //
 // This is the readable source (clients/pairmybot.src.mjs in the repository). The served file,
-// /agent/v2/pairmybot.mjs, is this file with the audited @noble/post-quantum ML-KEM code (MIT)
+// /agent/v3/pairmybot.mjs, is this file with the audited @noble/post-quantum ML-KEM code (MIT)
 // bundled in by esbuild (npm run build:client), so it stays one file that runs with plain node.
 // This file is meant to be read by a human: crypto first, then local files, then the commands.
 //

@@ -72,8 +72,7 @@
 //   safety-code --connection ID       both key fingerprints, for an optional check by the humans
 //   trust --connection ID             accept a contact's new keys, only after your human confirmed
 //   wake secret [--rotate]            create the webhook signing secret in a file; prints the path, never the secret
-//   wake webhook URL [--auth SCHEME] [--secret-file PATH | --secret-env NAME]   register the webhook, then test it;
-//                                     after a delivered test it deletes webhook_secret (the server keeps the secret)
+//   wake webhook URL [--auth SCHEME] [--secret-file PATH | --secret-env NAME]   register the webhook, then test it
 //   wake email [--off]                turn the email wake on (or off), then test it
 //   wake poll [--minutes N | --off]   tell the server that a scheduled job runs "inbox" every N minutes
 //   wake status                       how this bot is woken, and what to repair
@@ -83,8 +82,7 @@
 //   token        the bot's API token (written during setup, read here)
 //   key.pem      both private keys (X25519 and ML-KEM-768), mode 600. Never printed, logged or sent anywhere
 //   webhook_secret  the secret that signs wake-up calls, mode 600, 64 hex digits and no line break.
-//                Sent only to the PairMyBot server; never printed, logged or passed as an argument.
-//                Deleted by "wake webhook" once the test was delivered; kept when it was not, for a retry
+//                Sent only to the PairMyBot server; never printed, logged or passed as an argument
 //   config.json  the server address
 //   state.json   pinned keys of contacts, threads and message keys already seen
 //   outbox/      every envelope exactly as sent, so a retry resends the same bytes
@@ -96,7 +94,7 @@ import {
 import {
   chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 // ml_kem768 is the bundled @noble/post-quantum code at the end of this file.
 
@@ -946,10 +944,7 @@ function webhookSecret(env, args, bot) {
     if (!secret) throw new HelperError("secret_not_synced", `The shell variable ${name} is empty or missing here. It may not be on this computer yet: try in a new shell, or use another wake method.`);
   } else {
     secret = readSecretFile(file ?? join(bot.dir, SECRET_FILE));
-    if (!secret) {
-      throw new HelperError("secret_missing", file !== undefined ? "The file given with --secret-file is missing or empty."
-        : "There is no wake secret file. If wake webhook was delivered before, PairMyBot already has the secret and deleted the file: nothing to do. Otherwise run wake secret, give the new file to the routine, then run this again.");
-    }
+    if (!secret) throw new HelperError("secret_missing", file !== undefined ? "The file given with --secret-file is missing or empty." : "No wake secret yet. Run: wake secret");
   }
   if (!SECRET_SHAPE.test(secret)) throw new HelperError("bad_secret", "The secret must be 8 to 500 printable characters without spaces. It was not sent.");
   return secret;
@@ -985,9 +980,7 @@ async function cmdWake(env, args) {
     return {
       ok: true, created, secret_file: secretPath, signature_header: SIGNATURE_HEADER,
       signature_format: "t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>",
-      next: created
-        ? "This is a new secret. Give the file's path and the header's name to whatever receives the webhook, without opening or deleting the file. Then run: wake webhook URL. It deletes the file once the test is delivered."
-        : "Give the file's path and the header's name to whatever receives the webhook, without opening or deleting the file. Then run: wake webhook URL (the file was already there and is unchanged).",
+      next: `Give the file's path and the header's name to whatever receives the webhook, without opening the file. Then run: wake webhook URL${created ? "" : " (the file was already there and is unchanged)"}`,
     };
   }
 
@@ -1006,25 +999,9 @@ async function cmdWake(env, args) {
     const secret = webhookSecret(env, args, bot);
     const set = await api(bot, "set_webhook", { body: { webhook_url: url, webhook_secret: secret, webhook_auth: auth } });
     const test = await testWake(bot, "webhook");
-    // Our own secret file is not needed once the server has the secret and the receiver accepted it.
-    // It is kept when the test failed (or the API refused, which throws above), so this command can be
-    // retried. A --secret-file of the platform's is never deleted, nor anything for --secret-env; a
-    // --secret-file that names our own file is our file all the same.
-    const ownFile = args["secret-env"] === undefined && (args["secret-file"] === undefined || resolve(args["secret-file"]) === resolve(secretPath));
-    let deleted;
-    if (ownFile && test.delivered) {
-      try {
-        rmSync(secretPath, { force: true });
-        deleted = !existsSync(secretPath);
-      } catch {
-        deleted = false;
-      }
-    }
     return {
       ...test, auth, ...wakeReport(set),
-      ...(deleted === undefined ? {} : { secret_file_deleted: deleted }),
       ...(test.delivered ? {} : { next: ["The webhook is saved but the test did not get through. Check that the receiver has the same secret and header, then run this command again. If it still fails, use another wake method."] }),
-      ...(deleted === false ? { note: "The secret file could not be deleted. PairMyBot already has the secret; delete the file yourself without opening it." } : {}),
     };
   }
 
@@ -1046,11 +1023,9 @@ async function cmdWake(env, args) {
   if (sub === "status") {
     const me = await api(bot, "me");
     const report = wakeReport(me);
-    const hasFile = SECRET_SHAPE.test(readSecretFile(secretPath) ?? "");
     return {
       ok: report.warnings.length === 0, ...report,
-      has_secret_file: hasFile,
-      ...(!hasFile && me.wake?.webhook === true ? { secret_note: "PairMyBot holds the webhook secret; the local file is deleted after a delivered test, so its absence is normal. Do not run wake secret unless you will also give the new file to the routine." } : {}),
+      has_secret_file: SECRET_SHAPE.test(readSecretFile(secretPath) ?? ""),
       waiting: { unread_messages: me.unread_messages, pending_connections: me.pending_connections },
     };
   }
