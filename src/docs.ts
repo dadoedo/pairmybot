@@ -4,7 +4,7 @@ import { openApiDocument } from "./api.js";
 import type { Config } from "./config.js";
 import type { AppEnv } from "./http.js";
 
-/** URL path -> file in docs-site/. The files contain {{PUBLIC_BASE_URL}} and {{MAIL_FROM_ADDRESS}}. */
+/** URL path -> file in docs-site/. The files contain {{PUBLIC_BASE_URL}}, {{PUBLIC_HOST}} and {{MAIL_FROM_ADDRESS}}. */
 export const DOC_FILES: Record<string, string> = {
   "/": "index.html",
   "/agent.md": "agent.md",
@@ -48,6 +48,8 @@ export async function assetFiles(): Promise<string[]> {
 export async function renderDoc(file: string, cfg: Pick<Config, "publicBaseUrl" | "mailFromAddress">): Promise<string> {
   return (await readFile(new URL(file, DOCS_DIR), "utf8"))
     .replaceAll("{{PUBLIC_BASE_URL}}", cfg.publicBaseUrl)
+    // The same address without the scheme, for text people read (not for links).
+    .replaceAll("{{PUBLIC_HOST}}", cfg.publicBaseUrl.replace(/^https?:\/\//, ""))
     .replaceAll("{{MAIL_FROM_ADDRESS}}", cfg.mailFromAddress);
 }
 

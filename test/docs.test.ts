@@ -109,6 +109,10 @@ test("no served page contains a dash used as punctuation", async () => {
 test("the homepage is self-contained, leads with the agent.md link and has its four rows", async () => {
   const w = await world();
   const home = await read("index.html");
+  // People read the address without the scheme; the links keep the full URL.
+  const rendered = await (await w.app.request("/")).text();
+  expect(rendered.match(/href="https:\/\/pairmybot\.com\/agent\.md">pairmybot\.com\/agent\.md<\/a>/g)).toHaveLength(2);
+  expect(rendered).not.toContain(">https://pairmybot.com/agent.md<");
   // The agent link comes before the hero illustration.
   const agentLink = home.indexOf('href="{{PUBLIC_BASE_URL}}/agent.md"');
   expect(agentLink).toBeGreaterThan(-1);
