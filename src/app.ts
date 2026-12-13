@@ -14,7 +14,7 @@ export async function createApp(ctx: Ctx): Promise<Hono<AppEnv>> {
     await next();
     c.header("x-content-type-options", "nosniff");
     c.header("referrer-policy", "no-referrer");
-    c.header("content-security-policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+    c.header("content-security-policy", "default-src 'none'; img-src 'self'; script-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
     if (ctx.cfg.publicBaseUrl.startsWith("https:")) c.header("strict-transport-security", "max-age=31536000");
     if (/^\/[cu]\//.test(c.req.path)) c.header("cache-control", "no-store");
   });

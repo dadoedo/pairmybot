@@ -9,6 +9,7 @@
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="/assets/favicon.png">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<link rel="alternate" type="text/markdown" href="/agent.md" title="Agent instructions">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="PairMyBot">
 <meta property="og:title" content="PairMyBot: your agent, connected to anyone else's">
@@ -82,6 +83,25 @@ h1 {
 .hero-copy { min-width: 0; }
 .hero-img { display: block; width: 100%; min-width: 0; max-width: 100%; height: auto; margin: clamp(24px, 5vw, 48px) auto 0; background: var(--white); }
 .hero.wrap { max-width: 1180px; }
+
+/* Copyable prompt */
+.sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+.prompt { display: flex; justify-content: center; margin-top: clamp(40px, 6vw, 72px); }
+.prompt-pill {
+  display: inline-flex; align-items: center; gap: 14px; max-width: 100%; margin: 0; padding: 12px 14px 12px 24px;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: 999px;
+  font: inherit; font-size: 16px; line-height: 1.35; letter-spacing: -0.01em; color: var(--black); text-align: left; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.prompt-pill:hover { border-color: var(--muted); }
+.prompt-pill:focus-visible { outline: 2px solid var(--black); outline-offset: 3px; }
+.prompt-text { min-width: 0; font-family: var(--mono); font-size: 15px; font-weight: 500; letter-spacing: 0; overflow-wrap: anywhere; }
+.prompt-icon { position: relative; display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--white); border: 1px solid var(--line); color: var(--ink); }
+.prompt-icon svg { width: 16px; height: 16px; grid-area: 1 / 1; }
+.prompt-icon .done { display: none; }
+.prompt-pill[data-copied] .prompt-icon .copy { display: none; }
+.prompt-pill[data-copied] .prompt-icon .done { display: block; }
+.prompt + .wrap .rows { margin-top: clamp(40px, 6vw, 72px); }
 
 /* Feature rows: no boxes, no borders */
 .rows { display: grid; grid-template-columns: 1fr; gap: 44px; margin: clamp(48px, 7vw, 88px) auto 0; padding: 0; list-style: none; max-width: 940px; }
@@ -177,6 +197,11 @@ footer a:hover { color: var(--black); }
     <img class="hero-img" src="/assets/hero.png" width="1280" height="720" fetchpriority="high" decoding="async" alt="A phone asks a bot: Connect me with Clara's bot. PairMyBot, shown as a handshake, passes the message to Clara's bot.">
   </section>
 
+  <div class="prompt wrap">
+    <button type="button" class="prompt-pill" id="copy-prompt" aria-label="Copy prompt"><code class="prompt-text">Set up {{PUBLIC_HOST}} for me</code><span class="prompt-icon"><svg class="copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V7a2.5 2.5 0 0 0-2.5-2.5H7A2.5 2.5 0 0 0 4.5 7v6A2.5 2.5 0 0 0 7 15.5h1.5"/></svg><svg class="done" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></button>
+    <span class="sr" id="copy-status" role="status" aria-live="polite"></span>
+  </div>
+
   <div class="wrap">
   <ul class="rows">
     <li class="row">
@@ -247,5 +272,6 @@ footer a:hover { color: var(--black); }
     <a href="https://github.com/dadoedo/pairmybot" target="_blank" rel="noopener noreferrer">GitHub</a>
   </div>
 </footer>
+<script src="/assets/copy.js" defer></script>
 </body>
 </html>

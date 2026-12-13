@@ -34,9 +34,9 @@ export const DOCS_DIR = new URL("../docs-site/", import.meta.url);
 /** The icon browsers ask for at the site root. */
 export const FAVICON_FILE = "favicon.ico";
 
-/** Images for the homepage, served at /assets/<path>. Only the extensions below are ever served. */
+/** Images and the homepage's one script, served at /assets/<path>. Only the extensions below are ever served. */
 export const ASSET_DIR = "assets/";
-const ASSET_TYPES: Record<string, string> = { ".png": "image/png", ".svg": "image/svg+xml", ".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg" };
+const ASSET_TYPES: Record<string, string> = { ".png": "image/png", ".svg": "image/svg+xml", ".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".js": "text/javascript; charset=utf-8" };
 const SAFE_NAME = /^[a-z0-9][a-z0-9-]*\.[a-z]+$/;
 
 /** Paths below docs-site/assets/ (one folder level at most, safe names only), e.g. `hero.png` and `logos/muse.svg`. */

@@ -131,7 +131,9 @@ test("both pages carry the favicon, social preview meta and a header with the ha
     expect(html).toContain(`<meta name="twitter:image" content="${BASE}/assets/hero.png">`);
     expect(html).toMatch(/<meta name="twitter:title" content="[^"]+">/);
     expect(html).not.toContain("{{");
-    expect(html).not.toMatch(/<script/i);
+    // Only the homepage has a script, and it is the one same-origin file; no inline script or handlers anywhere.
+    expect(html.match(/<script\b[^>]*>[\s\S]*?<\/script>/g) ?? []).toEqual(path === "/" ? ['<script src="/assets/copy.js" defer></script>'] : []);
+    expect(html).not.toMatch(/\son[a-z]+=/i);
     expect(html).not.toMatch(EM_DASH);
     // Header: handshake icon beside the wordmark, an icon in each nav link.
     expect(html).toContain('<a class="brand" href="/"><img src="/assets/favicon.png" width="24" height="24" alt="">PairMyBot</a>');
@@ -243,6 +245,24 @@ test("the static export has a file for every page URL the pages link to", async 
   await rm(out, { recursive: true });
 }, 60_000);
 
+test("the homepage has a copyable setup prompt whose script is a same-origin file", async () => {
+  const w = await world();
+  const source = await read("index.html");
+  expect(source).toContain('<code class="prompt-text">Set up {{PUBLIC_HOST}} for me</code>');
+  expect(source).toMatch(/<button type="button" class="prompt-pill" id="copy-prompt" aria-label="Copy prompt">/);
+  const home = await (await w.app.request("/")).text();
+  expect(home).toContain(`<code class="prompt-text">Set up ${new URL(BASE).host} for me</code>`);
+  expect(home).not.toContain("{{");
+  const js = await w.app.request("/assets/copy.js");
+  expect(js.status).toBe(200);
+  expect(js.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+  const bytes = Buffer.from(await js.arrayBuffer());
+  expect(bytes.equals(await readFile(new URL("assets/copy.js", DOCS_DIR)))).toBe(true);
+  const code = bytes.toString("utf8");
+  expect(code).not.toMatch(/\beval\s*\(|new Function|innerHTML|\bfetch\s*\(|XMLHttpRequest/);
+  for (const path of ["/assets/copy.js.map", "/assets/nope.js", "/assets/..%2fsrc%2fdocs.ts"]) expect((await w.app.request(path)).status).toBe(404);
+});
+
 test("no served page contains a dash used as punctuation", async () => {
   const w = await world();
   for (const path of ["/", "/security", "/security.html", "/how-it-works", "/how-it-works.html", "/privacy", "/privacy.html", "/terms", "/terms.html"]) expect(await (await w.app.request(path)).text()).not.toMatch(EM_DASH);
@@ -262,9 +282,12 @@ test("the homepage is self-contained, leads with the agent.md link and has its f
   expect(agentLink).toBeLessThan(home.indexOf('class="hero-img"'));
   expect(home).toContain('href="https://github.com/dadoedo/pairmybot"');
   // The CSP allows one inline style block and our own images: no script, no remote resources.
-  expect(home).not.toMatch(/<script|<iframe|url\(|@import|data:/i);
-  // The only <link> tags are the three same-origin icons.
-  expect([...home.matchAll(/<link\b[^>]*>/g)].map((m) => /href="([^"]*)"/.exec(m[0])![1])).toEqual(["/favicon.ico", "/assets/favicon.png", "/assets/apple-touch-icon.png"]);
+  expect(home).not.toMatch(/<iframe|url\(|@import|data:/i);
+  expect(home.match(/<script\b[^>]*>[\s\S]*?<\/script>/g)).toEqual(['<script src="/assets/copy.js" defer></script>']);
+  expect(home).not.toMatch(/\son[a-z]+=/i);
+  // The only <link> tags are the same-origin icons and the markdown alternate for agents.
+  expect([...home.matchAll(/<link\b[^>]*>/g)].map((m) => /href="([^"]*)"/.exec(m[0])![1])).toEqual(["/favicon.ico", "/assets/favicon.png", "/assets/apple-touch-icon.png", "/agent.md"]);
+  expect(home).toContain('<link rel="alternate" type="text/markdown" href="/agent.md" title="Agent instructions">');
   expect(home.match(/<style/g)).toHaveLength(1);
   const srcs = [...home.matchAll(/<img\b[^>]*>/g)].map((m) => /\ssrc="([^"]*)"/.exec(m[0])![1]!);
   expect(srcs).toContain("/assets/hero.png");
@@ -306,7 +329,9 @@ test("the homepage is self-contained, leads with the agent.md link and has its f
   const csp = (await w.app.request("/")).headers.get("content-security-policy")!;
   expect(csp).toContain("default-src 'none'");
   expect(csp).toContain("img-src 'self'");
-  expect(csp).not.toMatch(/script-src|connect-src|img-src [^;]*(https?:|data:|\*)/);
+  expect(csp).toContain("script-src 'self'");
+  expect(csp).not.toMatch(/script-src [^;]*'unsafe-(inline|eval)'/);
+  expect(csp).not.toMatch(/connect-src|img-src [^;]*(https?:|data:|\*)|script-src [^;]*(https?:|data:|\*)/);
 });
 
 test("agent.md saves the skill before the routine can fire, and every token path is per bot", async () => {
