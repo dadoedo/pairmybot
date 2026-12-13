@@ -193,12 +193,22 @@ async function deliver(ctx: Ctx, n: Claimed): Promise<void> {
 // ---------------------------------------------------------------- reminders and the owner alert
 
 const MINUTE = 60;
-/** After a nudge, the bot gets this long to read its inbox before each reminder; counted from when the first thing arrived. */
+/**
+ * After a nudge, the bot gets this long to read its inbox before each reminder. Counted from the first
+ * wake that got through for the current wait (wake_nudged_at), or from when the first thing arrived if
+ * none has yet: a bot that only now set up its wake for mail that waited for days is not late yet, so the
+ * catch-up nudge is not followed by every overdue reminder at once.
+ */
 export const REMINDER_DELAYS_SECONDS = [15 * MINUTE, HOUR, 6 * HOUR, 24 * HOUR];
 /**
  * The owner is not emailed about things that have been waiting longer than this: by then they know, or do
  * not care. It also ends the wait itself (every reminder is due well before), so long-unread bots do not
  * fill the reminder job's batch; the next arrival starts a new wait.
+ *
+ * Like the reminders and the owner's grace period, it is counted from the same point: the first wake that
+ * got through, else the first arrival. All three then follow one clock, so the reminders a late wake
+ * starts are not cut off by a window that began before it. It stays bounded: wake_nudged_at is set once
+ * per wait, so no wait lasts longer than this after its first wake, or after its first arrival if none got through.
  */
 export const OWNER_ALERT_MAX_AGE_SECONDS = 3 * 24 * HOUR;
 
@@ -215,6 +225,7 @@ interface Waiting {
   last_wake: WakeResult | null;
   /** wake_pending_since as Postgres prints it: exact to the microsecond, unlike a JS Date. */
   pending_since: string;
+  /** Seconds since the first wake that got through for this wait, or since the first arrival if none has (see REMINDER_DELAYS_SECONDS). */
   age: number;
   pending: boolean;
   queued: boolean;
@@ -237,7 +248,7 @@ export async function processReminders(ctx: Ctx): Promise<void> {
   const waiting = await sql<Waiting[]>`
     select b.id, b.name, b.agent_email, a.email as owner_email, b.owner_confirmed_at is not null as confirmed,
       (b.webhook_url is not null and b.webhook_secret_enc is not null) as webhook, b.email_wake, b.poll_interval_minutes,
-      b.reminders_sent, b.last_wake, b.wake_pending_since::text as pending_since, extract(epoch from now() - b.wake_pending_since)::float8 as age,
+      b.reminders_sent, b.last_wake, b.wake_pending_since::text as pending_since, extract(epoch from now() - coalesce(b.wake_nudged_at, b.wake_pending_since))::float8 as age,
       ${pendingWork(sql, sql`b.id`)} as pending,
       exists (select 1 from nudges n where n.bot_id = b.id) as queued,
       coalesce(b.owner_alerted_at > now() - interval '1 day', false) as alerted_recently

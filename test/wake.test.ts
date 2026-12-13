@@ -668,6 +668,58 @@ test("a wake set up for mail that waited all along is not reported as failing un
   }
 });
 
+test("mail that waited days before a wake was set up: reminders and the owner alert count from the catch-up wake, not from the arrival", { timeout: 60_000 }, async () => {
+  const w = await world();
+  const { david, rene, id } = await w.connected();
+  await w.send(rene, id, "sent while David's bot was deaf");
+  await waitingFor(DAVID_BOT, 2 * 24 * 60);
+  /** Pretends the first wake that got through for this wait went out so many minutes ago; the arrival stays two days back. */
+  const nudgedAgo = (minutes: number) => sql`update bots set wake_nudged_at = now() - make_interval(mins => ${minutes}) where agent_email = ${DAVID_BOT}`;
+  const remind = async () => { await processReminders(w.ctx); return w.nudge(); };
+
+  await w.api("set_webhook", { token: david, body: HOOK });
+  expect(await w.nudge()).toBe(1); // the catch-up
+  expect(w.hooks).toHaveLength(1);
+  expect((await bot(DAVID_BOT)).wake_nudged_at).not.toBeNull();
+  // No burst of the 15 minute, 1 hour and 6 hour reminders right after it, and no owner alert yet.
+  for (let i = 0; i < 4; i++) expect(await remind()).toBe(0);
+  await nudgedAgo(14);
+  expect(await remind()).toBe(0);
+  expect(w.hooks).toHaveLength(1);
+  expect(alerts(w, DAVID)).toHaveLength(0);
+
+  await nudgedAgo(16);
+  expect(await remind()).toBe(1);
+  expect(await remind()).toBe(0);
+  await nudgedAgo(59);
+  expect(await remind()).toBe(0);
+  await nudgedAgo(61);
+  expect(await remind()).toBe(1);
+  expect(alerts(w, DAVID)).toHaveLength(0); // the owner's 75 minutes run on the same clock
+  await nudgedAgo(76);
+  expect(await remind()).toBe(0);
+  expect(alerts(w, DAVID)).toHaveLength(1);
+  await nudgedAgo(6 * 60 - 1);
+  expect(await remind()).toBe(0);
+  await nudgedAgo(6 * 60 + 1);
+  expect(await remind()).toBe(1);
+  await nudgedAgo(24 * 60 + 1);
+  expect(await remind()).toBe(1);
+  expect(w.hooks).toHaveLength(5);
+  expect((await bot(DAVID_BOT)).reminders_sent).toBe(4);
+
+  // The three-day window also starts at the wake: five days after the arrival, two after the wake, the wait is still on.
+  await waitingFor(DAVID_BOT, 5 * 24 * 60);
+  await nudgedAgo(2 * 24 * 60);
+  await processReminders(w.ctx);
+  expect((await bot(DAVID_BOT)).wake_pending_since).not.toBeNull();
+  await nudgedAgo(3 * 24 * 60 + 1);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  await processReminders(w.ctx);
+  log.mockRestore();
+  expect(await bot(DAVID_BOT)).toMatchObject({ wake_pending_since: null, wake_nudged_at: null, reminders_sent: 0 });
+});
+
 // ---------------------------------------------------------------- migration
 
 test("002_wake.sql: applied at startup with the others, safe to run again, and it keeps existing bots and their webhooks", { timeout: 60_000 }, async () => {

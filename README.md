@@ -55,7 +55,7 @@ Webhooks must be public https URLs on port 443; redirects are not followed.
 **What the server does on its own.**
 
 - *Catch-up.* Setting or changing a wake method nudges the bot at once if something is already waiting.
-- *Closed loop.* A wake counts as arrived only when the bot reads its inbox (`last_inbox_at`). Until then it gets reminders 15 minutes, 1 hour, 6 hours and 24 hours after the first thing arrived, the later ones by email if the bot has email wake.
+- *Closed loop.* A wake counts as arrived only when the bot reads its inbox (`last_inbox_at`). Until then it gets reminders 15 minutes, 1 hour, 6 hours and 24 hours after the first wake that got through (or after the first thing arrived, if no wake has yet), the later ones by email if the bot has email wake. The owner alert below counts from the same point.
 - *Owner alert.* If the inbox still was not read (after 5 minutes when nothing can wake the bot, 10 when the last attempt failed, 75 otherwise), the owner gets one fixed email a day, for at most three days, saying that something is waiting and to ask the assistant. It has no content and respects the unsubscribe list.
 - *Warnings.* `me`, `request_connection`, `claim_invite`, `list_inbox` and the wake setters return `warnings`: `no_wake_configured`, `wake_failing` or `agent_email_suppressed`. The skill maps each to a fixed repair ("Fix wake").
 
