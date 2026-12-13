@@ -319,7 +319,8 @@ async function closeAllOf(tx: Q, botId: string): Promise<number> {
 /** Owner action: kills the token and all connections. A bot that was never confirmed is blocked for good. */
 export async function disableBot(tx: Q, botId: string): Promise<void> {
   await tx`update bots set status = case when owner_confirmed_at is null then 'blocked' else 'disabled' end,
-      owner_confirmed_at = null, token_hash = null, webhook_url = null, webhook_secret_enc = null, email_wake = false
+      owner_confirmed_at = null, token_hash = null, webhook_url = null, webhook_secret_enc = null, email_wake = false,
+      poll_interval_minutes = null, wake_pending_since = null, wake_nudged_at = null, reminders_sent = 0
     where id = ${botId} and status = 'active'`;
   await tx`delete from nudges where bot_id = ${botId}`;
   await closeAllOf(tx, botId);

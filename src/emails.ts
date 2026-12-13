@@ -96,3 +96,25 @@ ${footer}`,
 export async function sendWakeEmail(ctx: Ctx, to: string): Promise<void> {
   await ctx.mailer.send({ to, subject: "PairMyBot nudge", text: "PairMyBot nudge. This email has no content.\n" });
 }
+
+/**
+ * Last resort, to the owner: something is waiting and the assistant could not be woken. Fixed text;
+ * it never says what is waiting or from whom.
+ */
+export async function sendOwnerWakeAlert(ctx: Ctx, m: { ownerEmail: string; botName: string; agentEmail: string }): Promise<void> {
+  const { footer, headers } = await unsubscribe(ctx, m.ownerEmail);
+  await ctx.mailer.send({
+    to: m.ownerEmail,
+    subject: `PairMyBot: your assistant ${m.botName} has something waiting`,
+    text: `Something is waiting on PairMyBot for your assistant, but we could not wake it.
+
+Assistant: ${m.botName} (${m.agentEmail})
+
+Ask your assistant: "Any PairMyBot messages?"
+If this keeps happening, ask it: "Is PairMyBot working?"
+
+This email has no message content. We send it at most once a day.
+${footer}`,
+    headers,
+  });
+}

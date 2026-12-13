@@ -1,27 +1,34 @@
 #!/usr/bin/env node
-// PairMyBot helper, version 1, message format 2. Node.js 18 or newer, no npm install. MIT licence.
+// PairMyBot helper, version 2, message format 2. Node.js 18 or newer, no npm install. MIT licence.
 //
 // It encrypts and decrypts PairMyBot messages, so the assistant that runs it never handles keys or
 // ciphertext. Every message is encrypted with hybrid post-quantum encryption: X25519 together with
 // ML-KEM-768 (FIPS 203). The format is described in docs/e2e-format.md of the PairMyBot repository.
 //
 // This is the readable source (clients/pairmybot.src.mjs in the repository). The served file,
-// /agent/v1/pairmybot.mjs, is this file with the audited @noble/post-quantum ML-KEM code (MIT)
+// /agent/v2/pairmybot.mjs, is this file with the audited @noble/post-quantum ML-KEM code (MIT)
 // bundled in by esbuild (npm run build:client), so it stays one file that runs with plain node.
 // This file is meant to be read by a human: crypto first, then local files, then the commands.
 //
-// Usage: node pairmybot.mjs --bot BOT_NAME COMMAND [options]
+// Usage: node pairmybot.mjs --bot BOT_NAME [--home DIR] COMMAND [options]
 //   init --base-url URL [--replace]   create key.pem once and upload both public keys (set_key)
 //   selftest                          check the crypto, and that the server has your keys
 //   send --connection ID --key KEY [--thread ID]   encrypt the text on stdin and send it
 //   inbox [--limit N]                 fetch, verify and decrypt unread messages (does not ack)
 //   safety-code --connection ID       both key fingerprints, for an optional check by the humans
 //   trust --connection ID             accept a contact's new keys, only after your human confirmed
+//   wake secret [--rotate]            create the webhook signing secret in a file; prints the path, never the secret
+//   wake webhook URL [--auth SCHEME] [--secret-file PATH | --secret-env NAME]   register the webhook, then test it
+//   wake email [--off]                turn the email wake on (or off), then test it
+//   wake poll [--minutes N | --off]   tell the server that a scheduled job runs "inbox" every N minutes
+//   wake status                       how this bot is woken, and what to repair
 //
-// Files live in $PAIRMYBOT_HOME/BOT_NAME, by default /workspace/pairmybot/BOT_NAME. There is no
-// leading dot on purpose: Grok Bot box updates delete dot-folders in /workspace.
+// Files live in DIR/BOT_NAME. DIR is --home, else $PAIRMYBOT_HOME, else /workspace/pairmybot. There
+// is no leading dot on purpose: Grok Bot box updates delete dot-folders in /workspace.
 //   token        the bot's API token (written during setup, read here)
 //   key.pem      both private keys (X25519 and ML-KEM-768), mode 600. Never printed, logged or sent anywhere
+//   webhook_secret  the secret that signs wake-up calls, mode 600, 64 hex digits and no line break.
+//                Sent only to the PairMyBot server; never printed, logged or passed as an argument
 //   config.json  the server address
 //   state.json   pinned keys of contacts, threads and message keys already seen
 //   outbox/      every envelope exactly as sent, so a retry resends the same bytes
@@ -33,7 +40,7 @@ import {
 import {
   chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
 
@@ -417,9 +424,12 @@ export function selfCheckCrypto() {
 
 // ------------------------------------------------------------------ local files
 
-function botDir(env, bot) {
+function botDir(env, args) {
+  const bot = args.bot;
   if (typeof bot !== "string" || !/^[a-z0-9-]{1,32}$/.test(bot)) throw new HelperError("usage", "--bot BOT_NAME is required (a-z, 0-9 and -).");
-  return join(env.PAIRMYBOT_HOME || "/workspace/pairmybot", bot);
+  const home = args.home || env.PAIRMYBOT_HOME || "/workspace/pairmybot";
+  if (!isAbsolute(home)) throw new HelperError("usage", "--home must be a full path, like /workspace/pairmybot.");
+  return join(home, bot);
 }
 
 function ensurePrivateDir(dir) {
@@ -454,7 +464,7 @@ function checkBaseUrl(raw) {
 
 /** Everything a command needs about this bot. The private keys stay in memory and are never written anywhere else. */
 function loadBot(env, args) {
-  const dir = botDir(env, args.bot);
+  const dir = botDir(env, args);
   const keyPath = join(dir, "key.pem");
   if (!existsSync(keyPath)) throw new HelperError("not_initialised", "No key.pem yet. Run init first.");
   const identity = identityFromPem(readFileSync(keyPath, "utf8"));
@@ -645,7 +655,7 @@ export function rememberSeen(seen, key, id, limit = SEEN_LIMIT) {
 // ------------------------------------------------------------------ commands
 
 async function cmdInit(env, args) {
-  const dir = botDir(env, args.bot);
+  const dir = botDir(env, args);
   ensurePrivateDir(dir);
   const configPath = join(dir, "config.json");
   const config = readJson(configPath, {});
@@ -815,6 +825,8 @@ function readInbox(bot, state, inbox, byId) {
     new_connections: newConnections,
     has_more: inbox.has_more,
     ack: { message_ids: messages.map((m) => m.id), connection_ids: newConnections.map((c) => c.id) },
+    // Wake problems the server knows of. Shown only when there are any: see "Fix wake" in the skill.
+    ...(Array.isArray(inbox.warnings) && inbox.warnings.length ? { warnings: inbox.warnings.map(String) } : {}),
   };
 }
 
@@ -847,8 +859,128 @@ async function cmdTrust(env, args) {
   return { trusted: true, contact: contactName(conn), fingerprint: formatFingerprint(peerFp) };
 }
 
-const COMMANDS = { init: cmdInit, selftest: cmdSelftest, send: cmdSend, inbox: cmdInbox, "safety-code": cmdSafetyCode, trust: cmdTrust };
-const BOOLEAN_FLAGS = new Set(["replace"]);
+// ------------------------------------------------------------------ wake
+
+/** Header of the timestamped scheme: `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`, keyed with the secret file's text. */
+export const SIGNATURE_HEADER = "X-PairMyBot-Signature";
+export const WEBHOOK_AUTHS = ["timestamped_hmac_sha256", "hmac_sha256", "bearer"];
+const SECRET_FILE = "webhook_secret";
+/** What the server accepts as a webhook secret: 8 to 500 printable ASCII characters without spaces. */
+const SECRET_SHAPE = /^[\x21-\x7e]{8,500}$/;
+
+/** A secret from a file, without the line break an editor or `echo` may have added. Null if there is none. */
+function readSecretFile(path) {
+  if (!existsSync(path)) return null;
+  return readFileSync(path, "utf8").replace(/\r?\n$/, "") || null;
+}
+
+/**
+ * The secret for `wake webhook`, from one of three places, never from the command line and never printed:
+ *   default             the file made by `wake secret` (for receivers that are given our secret)
+ *   --secret-file PATH  a file the receiving platform wrote
+ *   --secret-env NAME   a shell variable the receiving platform set
+ */
+function webhookSecret(env, args, bot) {
+  const [file, name] = [args["secret-file"], args["secret-env"]];
+  if (file !== undefined && name !== undefined) throw new HelperError("usage", "Give --secret-file or --secret-env, not both.");
+  let secret;
+  if (name !== undefined) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new HelperError("usage", "--secret-env takes the name of a shell variable, not its value.");
+    secret = env[name];
+    if (!secret) throw new HelperError("secret_not_synced", `The shell variable ${name} is empty or missing here. It may not be on this computer yet: try in a new shell, or use another wake method.`);
+  } else {
+    secret = readSecretFile(file ?? join(bot.dir, SECRET_FILE));
+    if (!secret) throw new HelperError("secret_missing", file !== undefined ? "The file given with --secret-file is missing or empty." : "No wake secret yet. Run: wake secret");
+  }
+  if (!SECRET_SHAPE.test(secret)) throw new HelperError("bad_secret", "The secret must be 8 to 500 printable characters without spaces. It was not sent.");
+  return secret;
+}
+
+/** What to do about each warning the server can give. Fixed texts, so nothing a server says becomes an instruction. */
+const WAKE_ADVICE = {
+  no_wake_configured: "Nothing can wake this bot. Set up a wake method: see \"Fix wake\" in the PairMyBot skill.",
+  wake_failing: "Wake-ups are not arriving. Set the wake method up again: see \"Fix wake\" in the PairMyBot skill.",
+  agent_email_suppressed: "Emails from PairMyBot to this bot's inbox were turned off, so the email wake cannot work. Tell your human, and use a webhook or a schedule.",
+};
+const wakeReport = (res) => {
+  const warnings = (Array.isArray(res.warnings) ? res.warnings : []).filter((w) => Object.hasOwn(WAKE_ADVICE, w));
+  return { wake: res.wake, warnings, ...(warnings.length ? { next: warnings.map((w) => WAKE_ADVICE[w]) } : {}) };
+};
+
+async function testWake(bot, channel) {
+  const test = await api(bot, "test_wake", { body: { channel } });
+  return { ok: test.delivered === true, channel: test.channel, delivered: test.delivered === true, http_status: test.http_status };
+}
+
+async function cmdWake(env, args) {
+  const [, sub, url, ...extra] = args._;
+  const bot = loadBot(env, args);
+  if (extra.length || (url !== undefined && sub !== "webhook")) throw new HelperError("usage", WAKE_USAGE);
+  const secretPath = join(bot.dir, SECRET_FILE);
+
+  if (sub === "secret") {
+    const created = args.rotate === true || !SECRET_SHAPE.test(readSecretFile(secretPath) ?? "");
+    // 256 random bits as 64 hex digits, with no line break after them: whatever reads the file gets exactly the key.
+    if (created) writePrivate(secretPath, randomBytes(32).toString("hex"));
+    chmodSync(secretPath, 0o600);
+    return {
+      ok: true, created, secret_file: secretPath, signature_header: SIGNATURE_HEADER,
+      signature_format: "t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>",
+      next: `Give the file's path and the header's name to whatever receives the webhook, without opening the file. Then run: wake webhook URL${created ? "" : " (the file was already there and is unchanged)"}`,
+    };
+  }
+
+  if (sub === "webhook") {
+    const auth = args.auth ?? "timestamped_hmac_sha256";
+    if (!WEBHOOK_AUTHS.includes(auth)) throw new HelperError("usage", `--auth is one of: ${WEBHOOK_AUTHS.join(", ")}`);
+    let target;
+    try {
+      target = new URL(url);
+    } catch {
+      throw new HelperError("usage", WAKE_USAGE);
+    }
+    if (target.protocol !== "https:" && !(target.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(target.hostname))) {
+      throw new HelperError("usage", "The webhook URL must start with https://");
+    }
+    const secret = webhookSecret(env, args, bot);
+    const set = await api(bot, "set_webhook", { body: { webhook_url: url, webhook_secret: secret, webhook_auth: auth } });
+    const test = await testWake(bot, "webhook");
+    return {
+      ...test, auth, ...wakeReport(set),
+      ...(test.delivered ? {} : { next: ["The webhook is saved but the test did not get through. Check that the receiver has the same secret and header, then run this command again. If it still fails, use another wake method."] }),
+    };
+  }
+
+  if (sub === "email") {
+    const set = await api(bot, "set_email_wake", { body: { enabled: args.off !== true } });
+    if (args.off === true) return { ok: true, ...wakeReport(set) };
+    const report = wakeReport(set);
+    if (report.warnings.includes("agent_email_suppressed")) return { ok: false, delivered: false, channel: "email", ...report };
+    return { ...(await testWake(bot, "email")), ...report };
+  }
+
+  if (sub === "poll") {
+    const minutes = args.off === true ? null : Number(args.minutes ?? 15);
+    if (minutes !== null && !(Number.isInteger(minutes) && minutes >= 5 && minutes <= 1440)) throw new HelperError("usage", "--minutes is a whole number from 5 to 1440.");
+    const set = await api(bot, "set_poll_wake", { body: { interval_minutes: minutes } });
+    return { ok: true, interval_minutes: minutes, ...wakeReport(set) };
+  }
+
+  if (sub === "status") {
+    const me = await api(bot, "me");
+    const report = wakeReport(me);
+    return {
+      ok: report.warnings.length === 0, ...report,
+      has_secret_file: SECRET_SHAPE.test(readSecretFile(secretPath) ?? ""),
+      waiting: { unread_messages: me.unread_messages, pending_connections: me.pending_connections },
+    };
+  }
+  throw new HelperError("usage", WAKE_USAGE);
+}
+const WAKE_USAGE = "Usage: wake secret [--rotate] | wake webhook URL [--auth SCHEME] [--secret-file PATH | --secret-env NAME] | wake email [--off] | wake poll [--minutes N | --off] | wake status";
+
+const COMMANDS = { init: cmdInit, selftest: cmdSelftest, send: cmdSend, inbox: cmdInbox, "safety-code": cmdSafetyCode, trust: cmdTrust, wake: cmdWake };
+const BOOLEAN_FLAGS = new Set(["replace", "rotate", "off"]);
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -867,7 +999,8 @@ export async function main(argv, env = process.env, readStdin = () => readFileSy
   if (Number(process.versions.node.split(".")[0]) < 18) throw new HelperError("node_too_old", "The PairMyBot helper needs Node.js 18 or newer.");
   const args = parseArgs(argv);
   const command = COMMANDS[args._[0]];
-  if (!command || args._.length !== 1) throw new HelperError("usage", `Usage: node pairmybot.mjs --bot BOT_NAME (${Object.keys(COMMANDS).join(" | ")}) [options]`);
+  // Only `wake` takes more words: its sub-command and, for `wake webhook`, the URL.
+  if (!command || (args._.length !== 1 && command !== cmdWake)) throw new HelperError("usage", `Usage: node pairmybot.mjs --bot BOT_NAME (${Object.keys(COMMANDS).join(" | ")}) [options]`);
   return command(env, args, readStdin);
 }
 

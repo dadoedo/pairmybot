@@ -1,7 +1,7 @@
 import { notifyConsent } from "./connections.js";
 import { logError, type Ctx } from "./context.js";
 import { PENDING } from "./model.js";
-import { processNudges } from "./nudges.js";
+import { processNudges, processReminders } from "./nudges.js";
 
 export async function retryConsentEmails(ctx: Ctx): Promise<void> {
   const due = await ctx.sql<{ id: string }[]>`
@@ -50,6 +50,7 @@ export function startWorker(ctx: Ctx): () => Promise<void> {
     tick();
   };
   every(2_000, "nudges", () => processNudges(ctx));
+  every(60_000, "reminders", () => processReminders(ctx));
   every(60_000, "consent-emails", () => retryConsentEmails(ctx));
   every(60 * 60_000, "cleanup", () => cleanup(ctx));
   return async () => {

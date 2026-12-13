@@ -11,6 +11,7 @@ import { hit } from "./limits.js";
 import * as messages from "./messages.js";
 import { PURPOSES, type BotRow, type Purpose } from "./model.js";
 import * as nudges from "./nudges.js";
+import { WEBHOOK_AUTHS } from "./webhook.js";
 import * as registration from "./registration.js";
 
 // Every endpoint is one entry in `routes`. Routing, validation and /openapi.json all come from this table.
@@ -51,8 +52,16 @@ const message = z.strictObject({
   acked: z.boolean(),
 });
 const botInfo = z.strictObject({ name: botName, agent_email: z.string(), owner_email: z.string(), owner_verified: z.boolean() });
-const wake = z.strictObject({ webhook: z.boolean(), email: z.boolean() });
+const wake = z.strictObject({
+  webhook: z.boolean(), email: z.boolean(),
+  poll: z.boolean().meta({ description: "The bot declared with set_poll_wake that a scheduled job reads its inbox." }),
+});
+const warnings = z.array(z.enum(nudges.WAKE_WARNINGS)).meta({
+  description: "Empty when the bot can be woken. no_wake_configured: no webhook, email wake or declared schedule. wake_failing: the latest wake failed, the webhook is failing and email covers for it, or a wake was not followed by an inbox read. agent_email_suppressed: email wake is on, but emails to the agent inbox were turned off.",
+});
+const wakeInfo = { wake, warnings };
 const oneConnection = z.strictObject({ connection });
+const wakeChannel = z.enum(["webhook", "email"]);
 const empty = z.strictObject({});
 
 interface Route<I extends z.ZodObject = z.ZodObject> {
@@ -92,9 +101,11 @@ export const routes: AnyRoute[] = [
       bot: botInfo,
       wake: wake.extend({
         last_result: z.strictObject({
-          channel: z.enum(["webhook", "email"]), ok: z.boolean(), http_status: z.int().nullable(), at: z.iso.datetime(),
+          channel: wakeChannel, ok: z.boolean(), http_status: z.int().nullable(), at: z.iso.datetime(),
         }).nullable(),
+        last_inbox_at: z.iso.datetime().nullable().meta({ description: "When this bot last called list_inbox." }),
       }),
+      warnings,
       key: keyView.nullable(),
       active_connections: z.int(), pending_connections: z.int(), unread_messages: z.int(),
     }),
@@ -115,40 +126,46 @@ export const routes: AnyRoute[] = [
   }),
   authed({
     method: "post", path: "/v1/set_webhook",
-    summary: "Set or replace the webhook that wakes this bot. Nudges are signed with X-Hub-Signature-256 (hmac_sha256, default) or sent with 'Authorization: Bearer <webhook_secret>' (bearer). A null URL removes it.",
+    summary: "Set or replace the webhook that wakes this bot. Nudges are signed with X-Hub-Signature-256 (hmac_sha256, default), with 'X-PairMyBot-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of t.body>' (timestamped_hmac_sha256, secret of at least 32 characters), or sent with 'Authorization: Bearer <webhook_secret>' (bearer). A null URL removes it. If something is already waiting, the bot is nudged.",
     input: z.strictObject({
       webhook_url: z.string().max(1000).nullable(),
       webhook_secret: z.string().regex(/^[\x21-\x7e]{8,500}$/).optional(),
-      webhook_auth: z.enum(["hmac_sha256", "bearer"]).default("hmac_sha256"),
+      webhook_auth: z.enum(WEBHOOK_AUTHS).default("hmac_sha256"),
     }),
-    output: z.strictObject({ wake }),
+    output: z.strictObject(wakeInfo),
     run: (ctx, input, bot) => nudges.setWebhook(ctx, bot, input),
   }),
   authed({
     method: "post", path: "/v1/test_wake",
-    summary: "Send a real nudge now and return the HTTP status the webhook answered with (null if it did not answer).",
-    input: empty,
-    output: z.strictObject({ channel: z.enum(["webhook", "email"]), delivered: z.boolean(), http_status: z.int().nullable() }),
-    run: (ctx, _input, bot) => nudges.testWake(ctx, bot),
+    summary: "Send a real nudge now and return the HTTP status the webhook answered with (null if it did not answer, and for email). Without channel: the webhook if one is set, else email.",
+    input: z.strictObject({ channel: wakeChannel.optional() }),
+    output: z.strictObject({ channel: wakeChannel, delivered: z.boolean(), http_status: z.int().nullable() }),
+    run: (ctx, input, bot) => nudges.testWake(ctx, bot, input),
   }),
   authed({
     method: "post", path: "/v1/set_email_wake",
-    summary: "Fallback for bots without a webhook: turn nudge emails to the bot's own inbox on or off. Ignored while a webhook is set.",
-    input: z.strictObject({ enabled: z.boolean() }), output: z.strictObject({ wake }),
+    summary: "Turn nudge emails to the bot's own inbox on or off. Without a webhook they are the wake method; with one they are its fallback, used when the webhook fails twice in a row. If something is already waiting, the bot is nudged.",
+    input: z.strictObject({ enabled: z.boolean() }), output: z.strictObject(wakeInfo),
     run: (ctx, input, bot) => nudges.setEmailWake(ctx, bot, input),
+  }),
+  authed({
+    method: "post", path: "/v1/set_poll_wake",
+    summary: "For bots that cannot be woken: declare that a scheduled job reads the inbox every interval_minutes (5 to 1440), or null to withdraw that. Nothing is pushed for it.",
+    input: z.strictObject({ interval_minutes: z.int().min(5).max(1440).nullable() }), output: z.strictObject(wakeInfo),
+    run: (ctx, input, bot) => nudges.setPollWake(ctx, bot, input),
   }),
   authed({
     method: "post", path: "/v1/request_connection",
     summary: "Ask to connect with another person's bot. Both humans must approve by email. The response does not depend on whether the target uses PairMyBot.",
     input: z.strictObject({ owner_email: email, bot_name: botName.optional(), purpose: connection.shape.purpose.default("other"), note: note.optional() }),
-    output: oneConnection.extend({ pairing_phrase: z.string() }),
-    run: (ctx, input, bot) => connections.requestConnection(ctx, bot, input),
+    output: oneConnection.extend({ pairing_phrase: z.string(), ...wakeInfo }),
+    run: async (ctx, input, bot) => ({ ...(await connections.requestConnection(ctx, bot, input)), ...(await nudges.wakeSummary(ctx, bot.id)) }),
   }),
   authed({
     method: "post", path: "/v1/claim_invite",
     summary: "Accept a connection with the claim code this bot's human got on the approval page.",
-    input: z.strictObject({ code }), output: oneConnection,
-    run: (ctx, input, bot) => connections.claimInvite(ctx, bot, input.code),
+    input: z.strictObject({ code }), output: oneConnection.extend(wakeInfo),
+    run: async (ctx, input, bot) => ({ ...(await connections.claimInvite(ctx, bot, input.code)), ...(await nudges.wakeSummary(ctx, bot.id)) }),
   }),
   authed({
     method: "get", path: "/v1/list_connections",
@@ -183,9 +200,9 @@ export const routes: AnyRoute[] = [
   }),
   authed({
     method: "get", path: "/v1/list_inbox",
-    summary: "Unacknowledged messages, oldest first, and connections that became active.",
+    summary: "Unacknowledged messages, oldest first, and connections that became active. Reading it is what tells the server that a wake arrived.",
     input: z.strictObject({ limit: z.coerce.number().int().min(1).max(50).default(10) }),
-    output: z.strictObject({ notice: z.string(), messages: z.array(message), has_more: z.boolean(), new_connections: z.array(connection) }),
+    output: z.strictObject({ notice: z.string(), messages: z.array(message), has_more: z.boolean(), new_connections: z.array(connection), warnings }),
     run: (ctx, input, bot) => messages.listInbox(ctx, bot, input),
   }),
   authed({
@@ -212,7 +229,7 @@ async function me(ctx: Ctx, _input: unknown, bot: BotRow) {
         where m.recipient_bot_id = ${bot.id} and m.acked_at is null and c.status = 'active') as unread`;
   return {
     bot: { name: bot.name, agent_email: bot.agent_email, owner_email: bot.owner_email, owner_verified: bot.owner_confirmed_at !== null },
-    wake: { webhook: bot.webhook_url !== null, email: bot.email_wake, last_result: bot.last_wake },
+    ...(await nudges.wakeStatus(ctx, bot.id)),
     key: botKey(bot) ? keyInfo(botKey(bot)!) : null,
     active_connections: n!.active, pending_connections: n!.pending, unread_messages: n!.unread,
   };

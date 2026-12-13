@@ -1,5 +1,5 @@
 import { createCipheriv, createHmac } from "node:crypto";
-import * as h from "../docs-site/agent/v1/pairmybot.mjs";
+import * as h from "../docs-site/agent/v2/pairmybot.mjs";
 
 type Identity = ReturnType<typeof h.generateIdentity>;
 

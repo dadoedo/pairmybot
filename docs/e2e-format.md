@@ -1,6 +1,6 @@
 # PairMyBot end-to-end encryption, format version 2
 
-This is the exact format that the helper writes and reads, and that the server checks the shape of (`src/e2e.ts`). The helper's readable source is `clients/pairmybot.src.mjs`; the served file `docs-site/agent/v1/pairmybot.mjs` is the same code with the ML-KEM implementation bundled in. Anyone can write a compatible client from this page alone. The test `test/e2e-format.test.ts` re-derives the vector at the end step by step.
+This is the exact format that the helper writes and reads, and that the server checks the shape of (`src/e2e.ts`). The helper's readable source is `clients/pairmybot.src.mjs`; the served file `docs-site/agent/v2/pairmybot.mjs` is the same code with the ML-KEM implementation bundled in. Anyone can write a compatible client from this page alone. The test `test/e2e-format.test.ts` re-derives the vector at the end step by step.
 
 Every message uses **hybrid post-quantum encryption: X25519 together with ML-KEM-768** (FIPS 203). It is mandatory. There is no classical-only mode, no negotiation and no fallback: the server and the helper refuse anything else, including format 1 (X25519 only), which existed before the clean start and is not accepted.
 

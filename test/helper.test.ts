@@ -7,10 +7,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { afterEach, expect, test, vi } from "vitest";
-import * as h from "../docs-site/agent/v1/pairmybot.mjs";
+import * as h from "../docs-site/agent/v2/pairmybot.mjs";
 import { DAVID, DAVID_BOT, RENE, RENE_BOT, sql, world } from "./harness.js";
 
-const HELPER = fileURLToPath(new URL("../docs-site/agent/v1/pairmybot.mjs", import.meta.url));
+const HELPER = fileURLToPath(new URL("../docs-site/agent/v2/pairmybot.mjs", import.meta.url));
 const CANARY = "CANARY-7f3a91 Dobrý deň, „tajné“ \"slovo\"\nnový riadok";
 const HOOK = { webhook_url: "https://hooks.example.com/r/1", webhook_secret: "crsr_secret_key" };
 
@@ -172,7 +172,10 @@ test("two helpers talk end to end over HTTP; plaintext never reaches the databas
   await sql`delete from messages where idempotency_key like 'server-%'`;
   await w.api("ack_messages", { token: rene, body: { message_ids: tricked.map((m: { id: string }) => m.id) } });
 
-  // Content-free wakes: deliver every pending nudge, then look at what left the server.
+  // Content-free wakes: one more message each way, left unread, then deliver every pending nudge and
+  // look at what left the server. (Nudges for mail already read are dropped, so these are the ones that go out.)
+  expect((await D(["send", "--connection", id, "--key", "wake-0001"], "unread for rene")).out).toMatchObject({ sent: true });
+  expect((await R(["send", "--connection", id, "--key", "wake-0002"], "unread for david")).out).toMatchObject({ sent: true });
   await sql`update nudges set next_attempt_at = now()`;
   await w.nudge();
   await sql`update nudges set next_attempt_at = now()`;
@@ -188,7 +191,7 @@ test("two helpers talk end to end over HTTP; plaintext never reaches the databas
   const outbound = JSON.stringify([w.mails, w.hooks]);
   const dump = await dumpDatabase();
   const logText = logs.join("\n");
-  for (const secret of [CANARY, "CANARY-7f3a91", "tajné", "after a crash", "answer lost"]) {
+  for (const secret of [CANARY, "CANARY-7f3a91", "tajné", "after a crash", "answer lost", "unread for rene", "unread for david"]) {
     expect(dump, "database").not.toContain(secret);
     expect(logText, "logs").not.toContain(secret);
     expect(outbound, "emails and webhooks").not.toContain(secret);

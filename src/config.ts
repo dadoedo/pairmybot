@@ -43,6 +43,8 @@ export interface Config {
   webhookNudgeIntervalSeconds: number;
   emailNudgeIntervalSeconds: number;
   nudgeMaxAttempts: number;
+  /** Webhook attempts that must fail in a row before a nudge goes out by email instead (if email_wake is on). */
+  webhookFailuresBeforeEmail: number;
   limits: Limits;
 }
 
@@ -119,6 +121,7 @@ export function loadConfig(env: Env = process.env): Config {
     webhookNudgeIntervalSeconds: int("WEBHOOK_NUDGE_INTERVAL_SECONDS", 30),
     emailNudgeIntervalSeconds: int("EMAIL_NUDGE_INTERVAL_SECONDS", 300),
     nudgeMaxAttempts: int("NUDGE_MAX_ATTEMPTS", 8),
+    webhookFailuresBeforeEmail: int("WEBHOOK_FAILURES_BEFORE_EMAIL", 2),
     limits: {
       registerPerAgentPerHour: int("LIMIT_REGISTER_PER_AGENT_HOUR", 5),
       registerPerIpPerHour: int("LIMIT_REGISTER_PER_IP_HOUR", 20),
