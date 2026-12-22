@@ -1,3 +1,4 @@
+import { cleanupAttachments } from "./attachments.js";
 import { notifyConsent } from "./connections.js";
 import { logError, type Ctx } from "./context.js";
 import { PENDING } from "./model.js";
@@ -31,6 +32,7 @@ export async function cleanup(ctx: Ctx, now: Date = new Date()): Promise<void> {
   await sql`update connections set note = null where note is not null and closed_at < now() - make_interval(days => ${cfg.messageRetentionDays})`;
   await sql`delete from registrations where expires_at < now() - interval '1 day'`;
   await sql`delete from rate_counters where expires_at < now()`;
+  await cleanupAttachments(ctx);
 }
 
 /** Runs each job on its own timer, never overlapping with itself. Returns a stop function. */

@@ -5,16 +5,18 @@ import type { Config } from "./config.js";
 import type { AppEnv } from "./http.js";
 
 /** The agent docs version that /agent.md points to and that `npm run pin-docs` pins. Older ones are frozen. */
-export const AGENT_DOCS_VERSION = "v3";
-export const FROZEN_AGENT_DOCS_VERSIONS = ["v1", "v2"];
+export const AGENT_DOCS_VERSION = "v4";
+export const FROZEN_AGENT_DOCS_VERSIONS = ["v1", "v2", "v3"];
 
 /** URL path -> file in docs-site/. The files contain {{PUBLIC_BASE_URL}}, {{PUBLIC_HOST}} and {{MAIL_FROM_ADDRESS}}. */
 export const DOC_FILES: Record<string, string> = {
   "/": "index.html",
   "/agent.md": "agent.md",
+  "/agent/v4.md": "agent/v4.md",
+  "/agent/v4/skill.md": "agent/v4/skill.md",
+  // Versions 1 to 3 stay online unchanged: bots that saved their skill keep working and can still re-read it.
   "/agent/v3.md": "agent/v3.md",
   "/agent/v3/skill.md": "agent/v3/skill.md",
-  // Versions 1 and 2 stay online unchanged: bots that saved their skill keep working and can still re-read it.
   "/agent/v2.md": "agent/v2.md",
   "/agent/v2/skill.md": "agent/v2/skill.md",
   "/agent/v1.md": "agent/v1.md",
@@ -35,6 +37,7 @@ export const DOC_FILES: Record<string, string> = {
  * text/plain, so a browser shows the helper instead of running it.
  */
 export const RAW_FILES: Record<string, string> = {
+  "/agent/v4/pairmybot.mjs": "agent/v4/pairmybot.mjs",
   "/agent/v3/pairmybot.mjs": "agent/v3/pairmybot.mjs",
   "/agent/v2/pairmybot.mjs": "agent/v2/pairmybot.mjs",
   "/agent/v1/pairmybot.mjs": "agent/v1/pairmybot.mjs",

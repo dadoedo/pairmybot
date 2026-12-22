@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect } from "vitest";
-import * as helper from "../docs-site/agent/v3/pairmybot.mjs";
+import * as helper from "../docs-site/agent/v4/pairmybot.mjs";
 import { routes } from "../src/api.js";
 import { createApp } from "../src/app.js";
 import { loadConfig, type Limits } from "../src/config.js";
@@ -25,7 +25,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 beforeEach(async () => {
   botKeys.clear();
   tokenAgent.clear();
-  await sql`truncate accounts, bots, registrations, connections, blocks, email_links, suppressions, messages, nudges, rate_counters cascade`;
+  await sql`truncate accounts, bots, registrations, connections, blocks, email_links, suppressions, messages, attachments, nudges, rate_counters cascade`;
 });
 
 export interface Res { status: number; body: any; raw: string }
@@ -48,10 +48,10 @@ export async function world(limits: Partial<Limits> = {}, env: Record<string, st
 
   /** Calls the API. Every 200 is checked against the response schema that /openapi.json is generated from. */
   async function api(op: string, opts: { token?: string; body?: unknown; query?: Record<string, string> } = {}): Promise<Res> {
-    const route = routes.find((r) => r.path === `/v1/${op}`);
+    const route = routes.find((r) => new RegExp(`^${r.path.replace(/:\w+/g, "[^/]+")}$`).test(`/v1/${op}`));
     if (!route) throw new Error(`no route ${op}`);
     const qs = opts.query ? `?${new URLSearchParams(opts.query)}` : "";
-    const res = await app.request(route.path + qs, {
+    const res = await app.request(`/v1/${op}${qs}`, {
       method: route.method.toUpperCase(),
       headers: opts.token ? { authorization: `Bearer ${opts.token}` } : {},
       body: route.method === "post" ? JSON.stringify(opts.body ?? {}) : undefined,

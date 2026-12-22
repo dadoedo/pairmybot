@@ -724,7 +724,7 @@ test("mail that waited days before a wake was set up: reminders and the owner al
 
 test("002_wake.sql: applied at startup with the others, safe to run again, and it keeps existing bots and their webhooks", { timeout: 60_000 }, async () => {
   const files = (await readdir(new URL("../migrations/", import.meta.url))).filter((f) => f.endsWith(".sql")).sort();
-  expect(files).toEqual(["001_init.sql", "002_wake.sql"]);
+  expect(files).toEqual(["001_init.sql", "002_wake.sql", "003_attachments.sql"]);
   // migrate() (src/db.ts, called from src/index.ts at every start) recorded both, in order.
   expect((await sql`select name from schema_migrations order by name`).map((r) => r.name)).toEqual(files);
 

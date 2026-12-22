@@ -2,7 +2,7 @@ import { createCipheriv, createHash, createHmac, createPrivateKey, createPublicK
 import { readFileSync } from "node:fs";
 import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
 import { describe, expect, test } from "vitest";
-import * as h from "../docs-site/agent/v3/pairmybot.mjs";
+import * as h from "../docs-site/agent/v4/pairmybot.mjs";
 import {
   invalidKeyFields, isValidMlKem768PublicKey, isValidX25519PublicKey, keyFingerprint, parseEnvelope as serverParse,
 } from "../src/e2e.js";
@@ -152,7 +152,7 @@ describe("envelope format", () => {
     text = text.padEnd(text.length + (16384 - Buffer.byteLength(text)), "x");
     expect(Buffer.byteLength(text)).toBe(16384);
     const env = sealAB({ text });
-    expect(Buffer.byteLength(env)).toBeLessThan(24_576); // the default MAX_ENVELOPE_BYTES is 28672
+    expect(Buffer.byteLength(env)).toBeLessThan(24_576); // the default MAX_ENVELOPE_BYTES is 32768
     expect(openAsBob(env).text).toBe(text);
     expect(codeOf(() => sealAB({ text: `${text}x` }))).toBe("text_too_large");
     expect(codeOf(() => sealAB({ text: "" }))).toBe("empty_text");

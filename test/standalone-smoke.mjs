@@ -1,7 +1,7 @@
 // Standalone smoke test of the served helper, as an agent runs it: the one file copied into an
 // empty folder (no node_modules anywhere above it), run with plain node against a small fake server.
 // It needs nothing but Node.js itself, so CI runs it on every supported version (18, 20, 22, 24).
-//   node test/standalone-smoke.mjs docs-site/agent/v3/pairmybot.mjs
+//   node test/standalone-smoke.mjs docs-site/agent/v4/pairmybot.mjs
 // On a Node.js with built-in ML-KEM (24.7+), it also cross-checks ML-KEM-768 and the key.pem
 // format against that second, independent implementation (OpenSSL).
 import { spawn } from "node:child_process";
@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const source = resolve(process.argv[2] ?? "docs-site/agent/v3/pairmybot.mjs");
+const source = resolve(process.argv[2] ?? "docs-site/agent/v4/pairmybot.mjs");
 const check = (ok, what) => {
   if (!ok) throw new Error(`standalone smoke: ${what}`);
 };
@@ -35,7 +35,7 @@ try {
   const CONN = "6f1c2a3b-4d5e-4f60-8a1b-2c3d4e5f6a7b";
   const THREAD = "0d1e2f3a-4b5c-4d6e-8f7a-8b9c0d1e2f3a";
   const TOKEN = `pmb_${"a".repeat(43)}`;
-  const server = { key: null, sent: [], inbox: [] };
+  const server = { key: null, sent: [], inbox: [], files: new Map() };
   const keyView = (k) => ({ x25519: k.x25519, mlkem768: k.mlkem768, fingerprint: h.fingerprint(Buffer.from(k.x25519, "base64url"), Buffer.from(k.mlkem768, "base64url")) });
   const connection = () => ({
     id: CONN, status: "active", direction: "outgoing", peer: { owner_email: "bob@example.org", bot_name: "bob" }, purpose: "other",
@@ -44,13 +44,23 @@ try {
   });
 
   const http = createServer((req, res) => {
-    let body = "";
-    req.on("data", (d) => (body += d));
+    const chunks = [];
+    req.on("data", (d) => chunks.push(d));
     req.on("end", () => {
+      const body = Buffer.concat(chunks).toString("utf8");
       const reply = (status, json) => {
         res.writeHead(status, { "content-type": "application/json" });
         res.end(JSON.stringify(json));
       };
+      // File storage: presigned links, so no token may arrive here.
+      const stored = /^\/storage\/([0-9a-f-]{36})$/.exec(req.url)?.[1];
+      if (stored) {
+        if (req.headers.authorization) return res.writeHead(400).end();
+        if (req.method === "GET") return res.writeHead(200).end(server.files.get(stored));
+        if (Number(req.headers["content-length"]) !== Buffer.concat(chunks).length) return res.writeHead(411).end();
+        server.files.set(stored, Buffer.concat(chunks));
+        return res.writeHead(200).end();
+      }
       if (req.headers.authorization !== `Bearer ${TOKEN}`) return reply(401, { error: { code: "unauthorized", message: "no" } });
       const path = new URL(req.url, "http://x").pathname;
       if (path === "/v1/set_key") {
@@ -60,7 +70,13 @@ try {
         server.key = { x25519: input.x25519, mlkem768: input.mlkem768 };
         return reply(200, { key: keyView(server.key), replaced: false, closed_connections: 0 });
       }
-      if (path === "/v1/me") return reply(200, { key: server.key ? keyView(server.key) : null });
+      if (path === "/v1/me") return reply(200, { key: server.key ? keyView(server.key) : null, attachments: { max_file_bytes: 1e6, max_files: 4, max_message_bytes: 1e6, retention_hours: 72 } });
+      if (path === "/v1/attachments/presign") {
+        const id = nodeCrypto.randomUUID();
+        return reply(200, { attachment_id: id, upload_url: `http://${req.headers.host}/storage/${id}`, expires_at: "", required_headers: {} });
+      }
+      const wanted = /^\/v1\/attachments\/([0-9a-f-]{36})\/download$/.exec(path)?.[1];
+      if (wanted) return reply(200, { download_url: `http://${req.headers.host}/storage/${wanted}`, expires_at: "", ciphertext_bytes: server.files.get(wanted).length });
       if (path === "/v1/list_connections") return reply(200, { connections: [connection()] });
       if (path === "/v1/send_message") {
         const input = JSON.parse(body);
@@ -133,6 +149,29 @@ try {
     check(inbox.out.messages[0].text === `Re: ${message}`, `Alice could not decrypt Bob's reply: ${JSON.stringify(inbox.out.messages[0])}`);
     check(String(inbox.out.messages[1].error).startsWith("tampered"), `tampered message not rejected: ${JSON.stringify(inbox.out.messages[1])}`);
 
+    // Files, from version 4 on: Alice's CLI encrypts and uploads one, Bob opens it, and one from Bob is downloaded.
+    const hasFiles = text.includes("function cmdDownload(");
+    if (hasFiles) {
+      const data = nodeCrypto.randomBytes(200_000);
+      writeFileSync(join(root, "photo.jpg"), data);
+      const sentFile = await cli(["send", "--connection", CONN, "--key", "smoke-file-1", "--file", join(root, "photo.jpg")], "a photo\n");
+      check(sentFile.code === 0 && sentFile.out.sent === true, `sending a file failed: ${JSON.stringify(sentFile.out)}`);
+      const { envelope: withFile, attachment_ids: ids } = server.sent.at(-1);
+      const got = h.open(withFile, { identity: bob, peer: { x25519: alice.x25519, mlkem768: alice.mlkem768 }, conn: CONN, thread: "new", newThreadOk: true });
+      check(got.text === "a photo" && got.attachments.length === 1 && got.attachments[0].id === ids[0], "the file is not in the message");
+      check(h.decryptFile(server.files.get(ids[0]), got.attachments[0]).equals(data), "Bob could not decrypt the file");
+      const { ciphertext, ...secret } = h.encryptFile(data);
+      const fileId = nodeCrypto.randomUUID();
+      server.files.set(fileId, ciphertext);
+      const fromBob = h.seal({ identity: bob, peer: { x25519: alice.x25519, mlkem768: alice.mlkem768 }, conn: CONN, key: "smoke-file-2", thread: THREAD, text: "", attachments: [{ id: fileId, name: "../../evil.bin", mime: "application/octet-stream", ...secret }] });
+      server.inbox = [{ ...server.inbox[0], id: nodeCrypto.randomUUID(), envelope: fromBob }];
+      const listed = await cli(["inbox"]);
+      check(listed.out.messages[0].attachments?.[0].name === "evil.bin", `the file is not listed: ${JSON.stringify(listed.out)}`);
+      const down = await cli(["download", "--message", server.inbox[0].id]);
+      check(down.out.ok === true && down.out.files[0].path === join(dir, "downloads", server.inbox[0].id, "evil.bin"), `download failed: ${JSON.stringify(down.out)}`);
+      check(readFileSync(down.out.files[0].path).equals(data), "the downloaded file differs");
+    }
+
     // The wake secret: made locally, mode 600, 64 hex digits with no line break, and never printed.
     // Version 1 of the helper (frozen) has no wake command; everything above still applies to it.
     const hasWake = text.includes('sub === "secret"');
@@ -167,7 +206,7 @@ try {
       check(nodeCrypto.decapsulate(katKey, Buffer.from(katEnc.cipherText)).toString("base64url") === kat.sharedSecret, "known answer differs from OpenSSL");
       crossChecked = true;
     }
-    console.log(JSON.stringify({ ok: true, node: process.version, bytes: text.length, wake_checked: hasWake, openssl_cross_check: crossChecked }));
+    console.log(JSON.stringify({ ok: true, node: process.version, bytes: text.length, wake_checked: hasWake, files_checked: hasFiles, openssl_cross_check: crossChecked }));
   } finally {
     http.close();
   }
