@@ -170,7 +170,7 @@ test("both pages carry the favicon, social preview meta and a header with the ha
     expect(res.headers.get("content-type")).toBe("image/png");
     expect(Buffer.from(await res.arrayBuffer()).equals(await readFile(new URL(path.slice(1), DOCS_DIR)))).toBe(true);
   }
-  for (const [path, url, title] of [["/", `${BASE}/`, "PairMyBot: your agent"], ["/security", `${BASE}/security`, "Security and threat model"], ["/how-it-works", `${BASE}/how-it-works`, "How it works"]] as const) {
+  for (const [path, url, title] of [["/", `${BASE}/`, "PairMyBot: your agent"], ["/security", `${BASE}/security`, "Security and threat model"], ["/how-it-works", `${BASE}/how-it-works`, "How it works"], ["/changelog", `${BASE}/changelog`, "Changelog"]] as const) {
     const html = await (await w.app.request(path)).text();
     expect(html).toContain('<link rel="icon" href="/favicon.ico" sizes="any">');
     expect(html).toContain('<link rel="icon" type="image/png" href="/assets/favicon.png">');
@@ -213,7 +213,7 @@ test("the how-it-works page has its four steps and every GitHub link opens in a 
     expect(html).toContain('href="/security"');
     expect(html).not.toContain("{{");
   }
-  for (const file of ["index.html", "security.html", "how-it-works.html"]) {
+  for (const file of ["index.html", "security.html", "how-it-works.html", "changelog.html"]) {
     const anchors = [...(await read(file)).matchAll(/<a\b[^>]*href="https:\/\/github\.com\/dadoedo\/pairmybot[^"]*"[^>]*>/g)].map((m) => m[0]);
     expect(anchors.length).toBeGreaterThan(1);
     for (const tag of anchors) {
@@ -277,19 +277,54 @@ test("the privacy and terms pages exist, name the operator and contain no stray 
   expect(await read("terms.html")).toContain('href="https://github.com/dadoedo/pairmybot" target="_blank" rel="noopener noreferrer"');
   for (const [file, url] of [["privacy.html", "privacy"], ["terms.html", "terms"]] as const) expect(await read(file)).toContain(`<meta property="og:url" content="{{PUBLIC_BASE_URL}}/${url}">`);
   // Every page links to both in its footer.
-  for (const file of ["index.html", "security.html", "how-it-works.html", "privacy.html", "terms.html"]) {
+  for (const file of ["index.html", "security.html", "how-it-works.html", "privacy.html", "terms.html", "changelog.html"]) {
     const footer = /<footer>([\s\S]*?)<\/footer>/.exec(await read(file))![1]!;
     expect(footer, file).toContain('<a href="/privacy">Privacy</a>');
     expect(footer, file).toContain('<a href="/terms">Terms</a>');
+    expect(footer, file).toContain('<a href="/changelog">Changelog</a>');
   }
   expect(await read("index.html")).toContain("<h1>Let your agent talk to anyone's.</h1>");
   expect(await read("index.html")).toContain("Your agent handles the setup, and both people approve with a one-time email code. Messages are end-to-end encrypted.");
 });
 
+test("the changelog page lists agent docs v4 down to v1 and tells people how to update", async () => {
+  const w = await world();
+  const page = await read("changelog.html");
+  expect(page).toContain("<h1>Changelog</h1>");
+  expect(page).toContain("How to update your bot");
+  expect(page).toContain("Update PairMyBot to the latest version from");
+  expect(page).toContain("Existing registration, keys, and approved connections are preserved.");
+  expect(page).toContain('href="{{PUBLIC_BASE_URL}}/agent.md"');
+  for (const heading of ["Agent docs v4", "Agent docs v3", "Agent docs v2", "Agent docs v1"]) expect(page).toContain(`<h2>${heading}</h2>`);
+  expect(page.indexOf("Agent docs v4")).toBeLessThan(page.indexOf("Agent docs v3"));
+  expect(page.indexOf("Agent docs v3")).toBeLessThan(page.indexOf("Agent docs v2"));
+  expect(page.indexOf("Agent docs v2")).toBeLessThan(page.indexOf("Agent docs v1"));
+  for (const term of ["22 December 2026", "13 December 2026", "Encrypted files", "X25519 + ML-KEM-768", "ab4b5bb13c6c15b64199a822909f7d70b0b6a14e40d03171c86bab12c5ba17d1"]) expect(page).toContain(term);
+  expect(page).not.toMatch(EM_DASH);
+  expect(page).not.toMatch(/<script/i);
+  expect(page).toContain('<a class="back" href="/">');
+  expect(page).toContain('<meta property="og:url" content="{{PUBLIC_BASE_URL}}/changelog">');
+  for (const path of ["/changelog", "/changelog.html"]) {
+    const res = await w.app.request(path);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    const html = await res.text();
+    expect(html).toContain("<h1>Changelog</h1>");
+    expect(html).toContain("Agent docs v4");
+    expect(html).toContain("Agent docs v1");
+    expect(html).toContain(`Update PairMyBot to the latest version from`);
+    expect(html).toContain(`${BASE}/agent.md`);
+    expect(html).toContain('<a href="/changelog">Changelog</a>');
+    expect(html).toContain(BASE);
+    expect(html).not.toContain("{{");
+  }
+  expect(await read("llms.txt")).toContain("{{PUBLIC_BASE_URL}}/changelog");
+});
+
 test("the static export has a file for every page URL the pages link to", async () => {
   const out = await mkdtemp(join(tmpdir(), "pairmybot-export-"));
   execFileSync("npx", ["tsx", "scripts/render-docs.ts", out], { cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, PUBLIC_BASE_URL: BASE }, stdio: "pipe" });
-  for (const page of ["security", "how-it-works", "privacy", "terms"]) {
+  for (const page of ["security", "how-it-works", "privacy", "terms", "changelog"]) {
     const html = await readFile(join(out, `${page}.html`), "utf8");
     expect(html).not.toContain("{{");
     expect((await readFile(join(out, page, "index.html"), "utf8"))).toBe(html);
@@ -341,7 +376,7 @@ test("the homepage has a copyable setup prompt whose script is a same-origin fil
 
 test("no text file in docs-site contains an em dash, and no prose uses \" -- \"", async () => {
   const files = (await readdir(DOCS_DIR, { recursive: true })).filter((f) => /\.(html|md|txt|svg|js|mjs|sha256)$/.test(f));
-  expect(files).toEqual(expect.arrayContaining(["security.html", "agent/v1/pairmybot.mjs", "agent/v2/pairmybot.mjs", "agent/v3/pairmybot.mjs", "agent/v4/pairmybot.mjs", "agent/v4/skill.md", "llms.txt"]));
+  expect(files).toEqual(expect.arrayContaining(["security.html", "changelog.html", "agent/v1/pairmybot.mjs", "agent/v2/pairmybot.mjs", "agent/v3/pairmybot.mjs", "agent/v4/pairmybot.mjs", "agent/v4/skill.md", "llms.txt"]));
   for (const file of files) {
     const text = await readFile(new URL(file, DOCS_DIR), "utf8");
     expect(text, file).not.toContain("\u2014");
@@ -355,7 +390,7 @@ test("no text file in docs-site contains an em dash, and no prose uses \" -- \""
 
 test("no served page contains a dash used as punctuation", async () => {
   const w = await world();
-  for (const path of ["/", "/security", "/security.html", "/how-it-works", "/how-it-works.html", "/privacy", "/privacy.html", "/terms", "/terms.html"]) expect(await (await w.app.request(path)).text()).not.toMatch(EM_DASH);
+  for (const path of ["/", "/security", "/security.html", "/how-it-works", "/how-it-works.html", "/privacy", "/privacy.html", "/terms", "/terms.html", "/changelog", "/changelog.html"]) expect(await (await w.app.request(path)).text()).not.toMatch(EM_DASH);
 });
 
 test("the homepage is self-contained, leads with the agent.md link and has its four rows", async () => {
