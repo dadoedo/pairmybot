@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, test } from "vitest";
-import * as helper from "../docs-site/agent/v3/pairmybot.mjs";
+import * as helper from "../docs-site/agent/v4/pairmybot.mjs";
 import { cleanup } from "../src/worker.js";
 import { DAVID, DAVID_BOT, keyOf, rawKeys, RENE, RENE_BOT, sql, world } from "./harness.js";
 
@@ -162,9 +162,9 @@ test("the server stores only envelopes that match the connection, sender, recipi
   const wrongAlg = helper.serializeEnvelope({ ...e0(good), key: "alg-0001", alg: "X25519-HKDF-SHA256-A256CBC-HS512" });
   expect((await send(wrongAlg, "alg-0001")).body.error.code).toBe("invalid_envelope");
 
-  // Too large: a well-formed envelope over the 28 KiB limit. The request body limit still applies above that.
+  // Too large: a well-formed envelope over the 32 KiB limit. The request body limit still applies above that.
   const e = JSON.parse(good.envelope);
-  const huge = helper.serializeEnvelope({ ...e, key: "huge-0001", ct: b64(randomBytes(21_504)) });
+  const huge = helper.serializeEnvelope({ ...e, key: "huge-0001", ct: b64(randomBytes(24_576)) });
   expect((await send(huge, "huge-0001")).body.error.code).toBe("message_too_large");
   expect((await send("x".repeat(200_000), "huge-0002")).body.error.code).toBe("payload_too_large");
   expect(await sql`select count(*)::int as n from messages`).toEqual([{ n: 2 }]);

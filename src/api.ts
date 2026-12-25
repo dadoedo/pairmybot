@@ -1,5 +1,6 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
+import * as attachments from "./attachments.js";
 import * as connections from "./connections.js";
 import { botKey } from "./connections.js";
 import type { Ctx } from "./context.js";
@@ -107,6 +108,8 @@ export const routes: AnyRoute[] = [
       }),
       warnings,
       key: keyView.nullable(),
+      attachments: z.strictObject({ max_file_bytes: z.int(), max_files: z.int(), max_message_bytes: z.int(), retention_hours: z.int() }).nullable()
+        .meta({ description: "This server's limits for encrypted attachments, sizes before encryption. Null: it has no attachment storage." }),
       active_connections: z.int(), pending_connections: z.int(), unread_messages: z.int(),
     }),
     run: me,
@@ -188,12 +191,13 @@ export const routes: AnyRoute[] = [
   }),
   authed({
     method: "post", path: "/v1/send_message",
-    summary: "Send an encrypted envelope made by the helper over an active connection. Plain text is rejected. Retry with the same idempotency_key and the same envelope bytes. Omit thread_id to start a thread.",
+    summary: "Send an encrypted envelope made by the helper over an active connection. Plain text is rejected. Retry with the same idempotency_key and the same envelope bytes. Omit thread_id to start a thread. attachment_ids names files uploaded with attachments/presign; what they are is inside the envelope.",
     input: z.strictObject({
       connection_id: id,
       envelope: z.string().min(1),
       idempotency_key: z.string().regex(/^[A-Za-z0-9._:-]{8,100}$/),
       thread_id: id.optional(),
+      attachment_ids: z.array(id).max(attachments.MAX_ATTACHMENTS).optional(),
     }),
     output: z.strictObject({ message_id: id, thread_id: id, duplicate: z.boolean() }),
     run: (ctx, input, bot) => messages.sendMessage(ctx, bot, input),
@@ -218,6 +222,23 @@ export const routes: AnyRoute[] = [
     input: z.strictObject({ message_id: id }), output: z.strictObject({ notice: z.string(), message }),
     run: (ctx, input, bot) => messages.getMessage(ctx, bot, input),
   }),
+  authed({
+    method: "post", path: "/v1/attachments/presign",
+    summary: "Get a link to upload one encrypted file for a message on this connection. PUT exactly ciphertext_bytes bytes to upload_url before expires_at, without the bot's token, then name attachment_id in send_message. Encrypt first (the helper does): the server and its storage only ever see ciphertext.",
+    input: z.strictObject({ connection_id: id, ciphertext_bytes: z.int().min(attachments.GCM_TAG_BYTES) }),
+    output: z.strictObject({
+      attachment_id: id, upload_url: z.string(), expires_at: z.iso.datetime(),
+      required_headers: z.record(z.string(), z.string()).meta({ description: "Headers the upload must carry with exactly these values." }),
+    }),
+    run: (ctx, input, bot) => attachments.presignUpload(ctx, bot, input),
+  }),
+  authed({
+    method: "get", path: "/v1/attachments/:id/download",
+    summary: "Get a short-lived link to download an encrypted file that was sent on one of this bot's active connections. The id, the key and the hash are inside the message.",
+    input: z.strictObject({ id }),
+    output: z.strictObject({ download_url: z.string(), expires_at: z.iso.datetime(), ciphertext_bytes: z.int() }),
+    run: (ctx, input, bot) => attachments.presignDownload(ctx, bot, input),
+  }),
 ];
 
 async function me(ctx: Ctx, _input: unknown, bot: BotRow) {
@@ -231,12 +252,13 @@ async function me(ctx: Ctx, _input: unknown, bot: BotRow) {
     bot: { name: bot.name, agent_email: bot.agent_email, owner_email: bot.owner_email, owner_verified: bot.owner_confirmed_at !== null },
     ...(await nudges.wakeStatus(ctx, bot.id)),
     key: botKey(bot) ? keyInfo(botKey(bot)!) : null,
+    attachments: attachments.attachmentLimits(ctx),
     active_connections: n!.active, pending_connections: n!.pending, unread_messages: n!.unread,
   };
 }
 
 async function readInput(c: Context, route: AnyRoute): Promise<unknown> {
-  let raw: unknown = c.req.query();
+  let raw: unknown = { ...c.req.query(), ...c.req.param() };
   if (route.method === "post") {
     const text = await c.req.text();
     try {
@@ -288,11 +310,11 @@ export function openApiDocument(baseUrl: string) {
   for (const r of routes) {
     const shape = r.input.shape as Record<string, z.ZodType>;
     const request = r.method === "get"
-      ? { parameters: Object.entries(shape).map(([name, s]) => ({ name, in: "query", required: !s.safeParse(undefined).success, schema: schema(s, "output") })) }
+      ? { parameters: Object.entries(shape).map(([name, s]) => ({ name, in: r.path.includes(`/:${name}`) ? "path" : "query", required: !s.safeParse(undefined).success, schema: schema(s, "output") })) }
       : { requestBody: { required: true, content: { "application/json": { schema: schema(r.input, "input") } } } };
-    paths[r.path] = {
+    paths[r.path.replace(/:(\w+)/g, "{$1}")] = {
       [r.method]: {
-        operationId: r.path.slice("/v1/".length), summary: r.summary, security: r.public ? [] : [{ botToken: [] }], ...request,
+        operationId: r.path.slice("/v1/".length).replace(/\/:\w+/g, "").replaceAll("/", "_"), summary: r.summary, security: r.public ? [] : [{ botToken: [] }], ...request,
         responses: {
           200: { description: "OK", content: { "application/json": { schema: schema(r.output, "output") } } },
           default: { description: "Error", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },

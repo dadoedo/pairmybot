@@ -1,3 +1,4 @@
+import { bindUploads, checkUploads } from "./attachments.js";
 import type { Ctx } from "./context.js";
 import { sha256 } from "./crypto.js";
 import { hybridKey, keyFingerprint, parseEnvelope } from "./e2e.js";
@@ -36,7 +37,7 @@ const publicMessage = (m: MessageRow) => ({
 export async function sendMessage(
   ctx: Ctx,
   bot: BotRow,
-  input: { connection_id: string; envelope: string; idempotency_key: string; thread_id?: string },
+  input: { connection_id: string; envelope: string; idempotency_key: string; thread_id?: string; attachment_ids?: string[] },
 ) {
   const { limits } = ctx.cfg;
   // The body is opaque to the server: only its size and shape are checked, never any content.
@@ -44,6 +45,7 @@ export async function sendMessage(
   const envelope = parseEnvelope(input.envelope);
   if (!envelope) throw new ApiError("invalid_envelope");
   const bodyHash = sha256(input.envelope);
+  const uploadProblem = await checkUploads(ctx, bot, input);
 
   return ctx.sql.begin(async (tx) => {
     // Serialise sends per bot, so a concurrent retry with the same key sees the first one.
@@ -90,10 +92,13 @@ export async function sendMessage(
       if (t!.day >= limits.messagesPerThreadPerDay) throw new ApiError("thread_limit_reached", { retry_after_seconds: DAY });
     }
 
+    if (uploadProblem) throw uploadProblem;
+
     const [row] = await tx<{ id: string; thread_id: string }[]>`
       insert into messages (connection_id, thread_id, sender_bot_id, recipient_bot_id, body, body_sha256, idempotency_key)
       values (${input.connection_id}, ${input.thread_id ?? crypto.randomUUID()}, ${bot.id}, ${recipient}, ${input.envelope}, ${bodyHash}, ${input.idempotency_key})
       returning id, thread_id`;
+    await bindUploads(ctx, tx, bot, input, row!.id);
     await enqueueNudge(ctx.cfg, tx, recipient);
     return { message_id: row!.id, thread_id: row!.thread_id, duplicate: false };
   });

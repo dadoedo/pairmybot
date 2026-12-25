@@ -14,8 +14,30 @@ export interface Limits {
   messagesPerConnectionPerHour: number;
   messagesPerConnectionPerDay: number;
   messagesPerThreadPerDay: number;
-  /** Encrypted envelope, in bytes. 16 KiB of text becomes about 23.3 KiB of envelope (with the 1088-byte ML-KEM ciphertext). */
+  /** Encrypted envelope, in bytes. 16 KiB of text becomes about 23.3 KiB of envelope (with the 1088-byte ML-KEM ciphertext), and four attachments' metadata adds up to about 5 KiB. */
   maxEnvelopeBytes: number;
+  /** One file before encryption, in bytes. */
+  attachmentMaxBytes: number;
+  attachmentMaxPerMessage: number;
+  /** All files of one message together, before encryption. */
+  attachmentMaxMessageBytes: number;
+  attachmentsPerConnectionPerHour: number;
+  attachmentBytesPerConnectionPerDay: number;
+  attachmentBytesPerBotPerDay: number;
+  /** Everything in storage at once, uploads in progress included. */
+  attachmentGlobalMaxBytes: number;
+  attachmentRetentionHours: number;
+  /** How long an upload may wait for its message. */
+  attachmentUnattachedTtlSeconds: number;
+}
+
+/** Cloudflare R2 (or another S3-compatible store) for encrypted attachments. */
+export interface R2Config {
+  /** Origin only, no trailing slash. */
+  endpoint: string;
+  bucket: string;
+  accessKeyId: string;
+  secretAccessKey: string;
 }
 
 export type MailConfig =
@@ -45,8 +67,12 @@ export interface Config {
   nudgeMaxAttempts: number;
   /** Webhook attempts that must fail in a row before a nudge goes out by email instead (if email_wake is on). */
   webhookFailuresBeforeEmail: number;
+  /** Null: this server has no attachments. */
+  r2: R2Config | null;
   limits: Limits;
 }
+
+const MIB = 1024 * 1024;
 
 type Env = Record<string, string | undefined>;
 
@@ -57,11 +83,12 @@ export function loadConfig(env: Env = process.env): Config {
     if (!v) throw new Error(`Missing required env var ${name}`);
     return v;
   };
-  const int = (name: string, fallback: number): number => {
+  const int = (name: string, fallback: number, max = Number.MAX_SAFE_INTEGER): number => {
     const raw = env[name];
     if (!raw) return fallback;
     const n = Number(raw);
     if (!Number.isInteger(n) || n < 1) throw new Error(`${name} must be a positive integer`);
+    if (n > max) throw new Error(`${name} must be at most ${max}`);
     return n;
   };
 
@@ -103,6 +130,19 @@ export function loadConfig(env: Env = process.env): Config {
     throw new Error("MAIL_TRANSPORT must be console, smtp or resend");
   }
 
+  // All or nothing: a half-filled set of R2 variables is a mistake, not a way to turn attachments off.
+  let r2: R2Config | null = null;
+  if (env.R2_ACCOUNT_ID || env.R2_BUCKET || env.R2_ACCESS_KEY_ID || env.R2_SECRET_ACCESS_KEY) {
+    const accountId = required("R2_ACCOUNT_ID");
+    const endpoint = new URL(env.R2_ENDPOINT || `https://${accountId}.r2.cloudflarestorage.com`);
+    if (endpoint.protocol !== "https:" && (production || endpoint.protocol !== "http:")) throw new Error("R2_ENDPOINT must be https");
+    if (endpoint.pathname !== "/" || endpoint.search || endpoint.hash) throw new Error("R2_ENDPOINT must be an origin without a path");
+    r2 = {
+      endpoint: endpoint.origin, bucket: required("R2_BUCKET"),
+      accessKeyId: required("R2_ACCESS_KEY_ID"), secretAccessKey: required("R2_SECRET_ACCESS_KEY"),
+    };
+  }
+
   return {
     publicBaseUrl: base.origin,
     databaseUrl: required("DATABASE_URL"),
@@ -122,6 +162,7 @@ export function loadConfig(env: Env = process.env): Config {
     emailNudgeIntervalSeconds: int("EMAIL_NUDGE_INTERVAL_SECONDS", 300),
     nudgeMaxAttempts: int("NUDGE_MAX_ATTEMPTS", 8),
     webhookFailuresBeforeEmail: int("WEBHOOK_FAILURES_BEFORE_EMAIL", 2),
+    r2,
     limits: {
       registerPerAgentPerHour: int("LIMIT_REGISTER_PER_AGENT_HOUR", 5),
       registerPerIpPerHour: int("LIMIT_REGISTER_PER_IP_HOUR", 20),
@@ -136,7 +177,19 @@ export function loadConfig(env: Env = process.env): Config {
       messagesPerConnectionPerHour: int("LIMIT_MESSAGES_PER_CONNECTION_HOUR", 60),
       messagesPerConnectionPerDay: int("LIMIT_MESSAGES_PER_CONNECTION_DAY", 200),
       messagesPerThreadPerDay: int("LIMIT_MESSAGES_PER_THREAD_DAY", 20),
-      maxEnvelopeBytes: int("MAX_ENVELOPE_BYTES", 28672),
+      maxEnvelopeBytes: int("MAX_ENVELOPE_BYTES", 32768),
+      // The helper holds one file in memory, and refuses more than 100 MiB whatever a server says.
+      attachmentMaxBytes: int("ATTACHMENT_MAX_BYTES", 25 * MIB, 100 * MIB),
+      attachmentMaxPerMessage: int("ATTACHMENT_MAX_PER_MESSAGE", 4, 4),
+      attachmentMaxMessageBytes: int("ATTACHMENT_MAX_MESSAGE_BYTES", 50 * MIB),
+      attachmentsPerConnectionPerHour: int("ATTACHMENTS_PER_CONNECTION_PER_HOUR", 20),
+      attachmentBytesPerConnectionPerDay: int("ATTACHMENT_BYTES_PER_CONNECTION_PER_DAY", 100 * MIB),
+      attachmentBytesPerBotPerDay: int("ATTACHMENT_BYTES_PER_BOT_PER_DAY", 250 * MIB),
+      // 9.5 GiB (10200547328 bytes): just under R2's free 10 GB-month.
+      attachmentGlobalMaxBytes: int("ATTACHMENT_GLOBAL_MAX_BYTES", 9728 * MIB),
+      // The bucket's lifecycle rule deletes everything after 7 days, so no more than that.
+      attachmentRetentionHours: int("ATTACHMENT_RETENTION_HOURS", 72, 168),
+      attachmentUnattachedTtlSeconds: int("ATTACHMENT_UNATTACHED_TTL_SECONDS", 3600, 86400),
     },
   };
 }

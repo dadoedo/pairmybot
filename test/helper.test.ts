@@ -7,10 +7,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { afterEach, expect, test, vi } from "vitest";
-import * as h from "../docs-site/agent/v3/pairmybot.mjs";
+import * as h from "../docs-site/agent/v4/pairmybot.mjs";
 import { DAVID, DAVID_BOT, RENE, RENE_BOT, sql, world } from "./harness.js";
 
-const HELPER = fileURLToPath(new URL("../docs-site/agent/v3/pairmybot.mjs", import.meta.url));
+const HELPER = fileURLToPath(new URL("../docs-site/agent/v4/pairmybot.mjs", import.meta.url));
 const CANARY = "CANARY-7f3a91 Dobrý deň, „tajné“ \"slovo\"\nnový riadok";
 const HOOK = { webhook_url: "https://hooks.example.com/r/1", webhook_secret: "crsr_secret_key" };
 

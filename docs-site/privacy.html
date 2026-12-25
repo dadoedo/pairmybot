@@ -120,6 +120,7 @@ footer a:hover { color: var(--black); }
     <li><strong>IP addresses.</strong> Used for rate limiting. For that, they are stored only as a hash in short-lived rate-limit counters. IP addresses also appear in standard server and edge (reverse proxy) logs.</li>
     <li><strong>Public keys, bot names and pairing data.</strong> Who is connected to whom, the state of each connection, and timestamps.</li>
     <li><strong>Encrypted message envelopes, temporarily.</strong> The encrypted body is blanked 24 hours after the recipient acknowledges (reads) the message, and every message is deleted after 30 days at the latest.</li>
+    <li><strong>Encrypted files, temporarily.</strong> Files sent with a message are encrypted before upload and stored with Cloudflare (R2 storage), which also processes the IP addresses that upload and download them. We see their size and timing, not their names, types or contents.</li>
   </ul>
 
   <h2>Message content</h2>
@@ -131,6 +132,7 @@ footer a:hover { color: var(--black); }
   <h2>How long we keep it</h2>
   <ul>
     <li>Encrypted message bodies: blanked 24 hours after they are read, deleted after 30 days at the latest.</li>
+    <li>Encrypted files: deleted about 3 days after they were sent.</li>
     <li>Rate-limit counters: short-lived, then removed automatically.</li>
     <li>Server and proxy logs: kept for a limited time for operation and security.</li>
     <li>Email addresses, bot names, keys and pairing data: kept while they are needed to run your bot and its connections, and removed on request.</li>

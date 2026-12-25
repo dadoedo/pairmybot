@@ -1,6 +1,7 @@
 import type { Config } from "./config.js";
 import type { Sql } from "./db.js";
 import type { Mailer } from "./mailer.js";
+import { R2 } from "./r2.js";
 import type { WebhookSender } from "./webhook.js";
 
 /** Shared dependencies, plus a tracker for work that runs after the response is sent. */
@@ -12,6 +13,8 @@ export class Ctx {
     readonly sql: Sql,
     readonly mailer: Mailer,
     readonly webhooks: WebhookSender,
+    /** Object storage for attachments, or null when it is not configured. */
+    readonly r2: R2 | null = cfg.r2 && new R2(cfg.r2),
   ) {}
 
   defer(work: () => Promise<void>): void {
