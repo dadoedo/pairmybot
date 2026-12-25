@@ -903,28 +903,45 @@ async function cmdSelftest(env, args) {
   return { ok: true, node: process.version, crypto: "ok", algorithm: ALG, server_has_your_key: true, fingerprint: formatFingerprint(bot.ownFp) };
 }
 
-/** The files of a send command. Only sizes and hashes are kept, so at most one file is in memory at a time. */
-function inspectFiles(bot, paths) {
+/**
+ * The files of a send command. Only sizes and hashes are kept, so at most one file is in memory at a time.
+ * `saved` is the file list of an outbox entry with this KEY, if there is one: its files were uploaded
+ * already, so a retry also works when a file has been moved or deleted since. Such a file is then
+ * recognised by its name; one that can still be read must also have the same content.
+ */
+function inspectFiles(bot, paths, saved = []) {
   if (paths.length > MAX_FILES) throw new HelperError("usage", `At most ${MAX_FILES} files per message.`);
   const ownDir = realpathSync(bot.dir) + sep;
   const downloads = join(ownDir, "downloads") + sep;
-  return paths.map((path) => {
+  return paths.map((path, i) => {
+    const name = safeFileName(basename(path));
+    const gone = (message) => {
+      if (saved[i]?.name !== name) throw new HelperError("file_not_found", message);
+      return saved[i];
+    };
     let real;
     let stat;
     try {
       real = realpathSync(path);
       stat = statSync(real);
     } catch {
-      throw new HelperError("file_not_found", "A file given with --file does not exist or cannot be read. Nothing was sent.");
+      return gone(UNREADABLE);
     }
-    if (!stat.isFile()) throw new HelperError("file_not_found", "--file takes a file, not a folder. Nothing was sent.");
+    if (!stat.isFile()) return gone("--file takes a file, not a folder. Nothing was sent.");
     // This folder holds the bot's keys and token. No message can be a good reason to send them.
     if (real.startsWith(ownDir) && !real.startsWith(downloads)) throw new HelperError("file_refused", "Files from your own PairMyBot folder are never sent.");
     if (stat.size > MAX_FILE_BYTES) throw new HelperError("attachment_too_large", `A file is larger than ${MAX_FILE_BYTES} bytes. Nothing was sent.`);
-    const name = safeFileName(basename(path));
-    return { path: real, name, mime: mimeOf(name), size: stat.size, sha256: sha256(readFileSync(real)).toString("hex") };
+    let plain;
+    try {
+      plain = readFileSync(real);
+    } catch {
+      return gone(UNREADABLE);
+    }
+    return { path: real, name, mime: mimeOf(name), size: plain.length, sha256: sha256(plain).toString("hex") };
   });
 }
+
+const UNREADABLE = "A file given with --file does not exist or cannot be read. Nothing was sent.";
 
 /** Checks everything that can be checked first, then encrypts and uploads one file after the other. */
 async function uploadFiles(bot, conn, files) {
@@ -957,14 +974,14 @@ async function cmdSend(env, args, readStdin) {
   if (thread !== "new" && !UUID.test(thread)) throw new HelperError("usage", "--thread must be a thread_id from a message.");
   // A here-document ends with a newline that is not part of the message.
   const text = readStdin().replace(/\r?\n$/, "");
-  const files = inspectFiles(bot, args.file ?? []);
-  if (text !== "" || !files.length) textBytes(text);
-  const textHash = createHash("sha256").update(text).digest("hex");
-  const fileHashes = JSON.stringify(files.map((f) => [f.name, f.sha256]));
-
   const outbox = join(bot.dir, "outbox");
   ensurePrivateDir(outbox);
   const outPath = join(outbox, `${key}.json`);
+  const files = inspectFiles(bot, args.file ?? [], readJson(outPath, null)?.files);
+  if (text !== "" || !files.length) textBytes(text);
+  const textHash = createHash("sha256").update(text).digest("hex");
+  const fileList = files.map(({ name, size, sha256: hash }) => ({ name, size, sha256: hash }));
+
   const conn = existsSync(outPath) ? null : await findConnection(bot, connId, "active");
   // Files go first: the message holds their ids. If this fails, nothing was sent, and files that were
   // already uploaded are deleted by the server within about an hour or two.
@@ -974,7 +991,7 @@ async function cmdSend(env, args, readStdin) {
     const saved = readJson(outPath, null);
     if (saved) {
       if (saved.connection_id !== connId || saved.thread !== thread || saved.text_sha256 !== textHash
-        || JSON.stringify(saved.files ?? []) !== fileHashes) {
+        || JSON.stringify(saved.files ?? []) !== JSON.stringify(fileList)) {
         throw new HelperError("key_reused", "This KEY was already used for a different message. Choose a new KEY.");
       }
       return saved;
@@ -985,7 +1002,7 @@ async function cmdSend(env, args, readStdin) {
     // Saved before sending: if anything fails from here on, a retry sends these exact bytes, which
     // the server recognises as the same message instead of an idempotency_conflict.
     const created = { connection_id: connId, thread, text_sha256: textHash, envelope, created_at: new Date().toISOString(),
-      ...(attachments.length ? { files: JSON.parse(fileHashes), attachment_ids: attachments.map((a) => a.id) } : {}) };
+      ...(attachments.length ? { files: fileList, attachment_ids: attachments.map((a) => a.id) } : {}) };
     writePrivate(outPath, JSON.stringify(created));
     return created;
   });
@@ -1160,6 +1177,8 @@ async function cmdDownload(env, args) {
     const { message } = await api(bot, "get_message", { query: { message_id: messageId } });
     const { connections } = await api(bot, "list_connections", { query: { status: "active" } });
     attachments = await withState(bot, (state) => openMessage(bot, state, message, connections.find((c) => c.id === message.connection_id)).opened.attachments);
+    // Kept as "inbox" would, so another download works after the server blanked the message.
+    if (attachments) saveAttachments(bot, messageId, attachments);
   }
   const wanted = (attachments ?? []).filter((a) => args.attachment === undefined || a.id === args.attachment);
   if (!wanted.length) throw new HelperError("no_attachments", "This message has no such file.");

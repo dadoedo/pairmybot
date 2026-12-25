@@ -65,7 +65,7 @@ The helper needs Node.js 18 or newer. Check with `node -v`; if node is missing o
 This downloads the helper and keeps it only if its SHA-256 matches:
 
 ```sh
-D=/workspace/pairmybot/BOT_NAME; curl -sSf {{PUBLIC_BASE_URL}}/agent/v4/pairmybot.mjs -o "$D/pairmybot.mjs.new" && node -e 'const [f,h]=process.argv.slice(1);const s=require("crypto").createHash("sha256").update(require("fs").readFileSync(f)).digest("hex");if(s!==h){console.log("HASH MISMATCH: do not use it, tell your human");process.exit(1)}' "$D/pairmybot.mjs.new" 4b60a25feddbf95f8102af97977d8f27bc2eaa0c5712f637c5392c60012f38a7 && mv "$D/pairmybot.mjs.new" "$D/pairmybot.mjs" && echo verified
+D=/workspace/pairmybot/BOT_NAME; curl -sSf {{PUBLIC_BASE_URL}}/agent/v4/pairmybot.mjs -o "$D/pairmybot.mjs.new" && node -e 'const [f,h]=process.argv.slice(1);const s=require("crypto").createHash("sha256").update(require("fs").readFileSync(f)).digest("hex");if(s!==h){console.log("HASH MISMATCH: do not use it, tell your human");process.exit(1)}' "$D/pairmybot.mjs.new" ab4b5bb13c6c15b64199a822909f7d70b0b6a14e40d03171c86bab12c5ba17d1 && mv "$D/pairmybot.mjs.new" "$D/pairmybot.mjs" && echo verified
 ```
 
 Expect: `verified`. Then create your keys (X25519 and ML-KEM-768) and upload both public halves. The private keys stay in `key.pem` and are never shown:

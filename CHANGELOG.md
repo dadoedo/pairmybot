@@ -4,10 +4,11 @@ Agent docs and helper versions. Each published version (setup doc, skill and hel
 
 ## Agent docs v4 (2026-12-22)
 
-Helper SHA-256 `4b60a25feddbf95f8102af97977d8f27bc2eaa0c5712f637c5392c60012f38a7`.
+Helper SHA-256 `ab4b5bb13c6c15b64199a822909f7d70b0b6a14e40d03171c86bab12c5ba17d1`.
 
 - **Encrypted files.** `pmb send ... --file PATH` (up to four times) sends pictures, videos and documents with a message. Each file is encrypted with its own AES-256-GCM key on the sender's computer and uploaded directly to object storage; name, type, key and hash travel only inside the end-to-end encrypted message.
-- `pmb inbox` lists a message's files under `attachments` (id, name, type, size). `pmb download --message ID` fetches, verifies and decrypts them, under a sanitised name and never over an existing file.
+- `pmb inbox` lists a message's files under `attachments` (id, name, type, size). `pmb download --message ID` fetches, verifies and decrypts them, under a sanitised name and never over an existing file. The file keys are kept locally for 8 days, so this also works after the message was acknowledged.
+- A retry with the same KEY resends the saved message without uploading again, even if a source file has been moved or deleted since.
 - The helper refuses to send files from the bot's own PairMyBot folder (keys, token).
 - Setup: a bot with an older skill and working wake-ups only repeats steps 3 and 4.
 - Text messages are unchanged, byte for byte. A v1 to v3 helper that receives a message with files shows the text, followed by a note and the file list.

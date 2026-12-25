@@ -238,6 +238,42 @@ test("cleanup deletes expired files from storage first, retries failures, and pr
   expect(await sql`select 1 from attachments where status <> 'deleted'`).toHaveLength(0);
 });
 
+test("cleanup: files that keep failing do not hold back later ones, and are tried again on the next run", async () => {
+  const { r2, w, david, id } = await setup({ attachmentsPerConnectionPerHour: 100 });
+  const ids: string[] = [];
+  for (let i = 0; i < 45; i++) ids.push((await presign(w, david, id, 20)).body.attachment_id);
+  // The oldest 21 fail: more than a whole batch.
+  const stuck = ids.slice(0, 21);
+  for (const [i, x] of ids.entries()) {
+    r2.objects.set(`attachments/${x}`, Buffer.alloc(20));
+    await sql`update attachments set expires_at = now() - make_interval(mins => ${100 - i}) where id = ${x}`;
+  }
+  for (const x of stuck) r2.state.failKeys.add(`attachments/${x}`);
+  const spies = [vi.spyOn(console, "error").mockImplementation(() => {}), vi.spyOn(console, "log").mockImplementation(() => {})];
+  await cleanupAttachments(w.ctx);
+  expect(spies.map((s) => s.mock.calls.length)).toEqual([1, 1]);
+  expect(spies[1]!.mock.calls[0]![0]).toContain('"expired":45,"failed":21');
+  spies.forEach((s) => s.mockRestore());
+  const live = async () => (await sql`select id from attachments where status <> 'deleted' order by expires_at`).map((r) => r.id);
+  expect(await live()).toEqual(stuck);
+  expect(r2.requests.filter((r) => r.method === "DELETE")).toHaveLength(45);
+  r2.state.failKeys.clear();
+  await cleanupAttachments(w.ctx);
+  expect(await live()).toEqual([]);
+  expect(r2.objects.size).toBe(0);
+});
+
+test("a retry of a stored message with files is still a duplicate after storage was turned off", async () => {
+  const { w, david, id } = await setup();
+  const { body, res } = await sendWith(w, david, id, [await upload(w, david, id, Buffer.alloc(100))]);
+  expect(res.status).toBe(200);
+  const off = await world(); // the same database, without R2_*
+  expect(off.ctx.r2).toBeNull();
+  const retry = await off.api("send_message", { token: david, body });
+  expect([retry.status, retry.body]).toEqual([200, { ...res.body, duplicate: true }]);
+  expect(code((await sendWith(off, david, id, body.attachment_ids)).res)).toBe("attachments_disabled");
+});
+
 test("without R2 settings the server runs as before: text works, attachment endpoints answer 501", async () => {
   const w = await world();
   const { david, rene, id } = await w.connected();

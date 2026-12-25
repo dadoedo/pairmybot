@@ -1,4 +1,4 @@
-import { logError, type Ctx } from "./context.js";
+import { logError, logEvent, type Ctx } from "./context.js";
 import type { Q } from "./db.js";
 import { ApiError } from "./errors.js";
 import { DAY, HOUR } from "./limits.js";
@@ -84,14 +84,15 @@ type SendInput = { connection_id: string; attachment_ids?: string[] };
  * Checks that every file is this bot's, for this connection, uploaded and of the announced size. Runs
  * before the send transaction, so no lock is held while storage answers. It returns the problem
  * instead of throwing it: the retry of a message that was already stored must still be answered as a
- * duplicate, although its files are no longer pending.
+ * duplicate, although its files are no longer pending or this server no longer has storage.
  */
 export async function checkUploads(ctx: Ctx, bot: BotRow, input: SendInput): Promise<ApiError | null> {
   const ids = input.attachment_ids ?? [];
   if (!ids.length) return null;
   const { limits } = ctx.cfg;
-  const r2 = storage(ctx);
-  if (ids.length > limits.attachmentMaxPerMessage || new Set(ids).size !== ids.length) throw new ApiError("invalid_request", { fields: ["attachment_ids"] });
+  const { r2 } = ctx;
+  if (!r2) return new ApiError("attachments_disabled");
+  if (ids.length > limits.attachmentMaxPerMessage || new Set(ids).size !== ids.length) return new ApiError("invalid_request", { fields: ["attachment_ids"] });
   const rows = await ctx.sql<{ id: string; ciphertext_bytes: number }[]>`
     select id, ciphertext_bytes from attachments
     where id in ${ctx.sql(ids)} and sender_bot_id = ${bot.id} and connection_id = ${input.connection_id}
@@ -139,25 +140,32 @@ export async function presignDownload(ctx: Ctx, bot: BotRow, input: { id: string
 }
 
 const CLEANUP_BATCH = 20;
+/** Stops a pass while storage is not answering at all; the next hourly run goes on. */
+const CLEANUP_MAX_MS = 5 * 60_000;
 
 /**
  * Deletes expired files, sent or never sent, from storage. A row is marked only after its object is
- * gone, so a failed delete is tried again on the next run. The bucket's own lifecycle rule is the
+ * gone, so a failed delete is tried again on the next run. Within a run each file is tried once, so one
+ * that keeps failing does not hold back the others. The bucket's own lifecycle rule is the
  * safety net behind this.
  */
 export async function cleanupAttachments(ctx: Ctx): Promise<void> {
   const { sql, r2 } = ctx;
   await sql`delete from attachments where status = 'deleted' and created_at < now() - interval '2 days'`;
   if (!r2) return;
-  for (;;) {
-    const expired = await sql<{ id: string }[]>`
-      select id from attachments where status <> 'deleted' and expires_at <= now() order by expires_at limit ${CLEANUP_BATCH}`;
-    const results = await Promise.allSettled(expired.map(async ({ id }) => {
+  const deadline = Date.now() + CLEANUP_MAX_MS;
+  const expired = await sql<{ id: string }[]>`
+    select id from attachments where status <> 'deleted' and expires_at <= now() order by expires_at`;
+  const errors: unknown[] = [];
+  for (let i = 0; i < expired.length && Date.now() < deadline; i += CLEANUP_BATCH) {
+    const results = await Promise.allSettled(expired.slice(i, i + CLEANUP_BATCH).map(async ({ id }) => {
       await r2.delete(objectKey(id));
       await sql`update attachments set status = 'deleted', deleted_at = now() where id = ${id}`;
     }));
-    const failed = results.find((r) => r.status === "rejected");
-    if (failed) logError("attachment-cleanup", failed.reason);
-    if (failed || expired.length < CLEANUP_BATCH) return;
+    for (const r of results) if (r.status === "rejected") errors.push(r.reason);
+  }
+  if (errors.length) {
+    logError("attachment-cleanup", errors[0]);
+    logEvent("attachment_cleanup", { expired: expired.length, failed: errors.length });
   }
 }

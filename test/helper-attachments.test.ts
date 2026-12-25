@@ -259,6 +259,40 @@ test("the helper refuses its own keys, bad paths and too much before anything is
   expect((await p.D(args, "later")).out).toMatchObject({ sent: true, duplicate: false });
 });
 
+test("a saved file message can be retried after its files were moved, deleted or replaced by a folder; other files are still refused", { timeout: 60_000 }, async () => {
+  const p = await pair();
+  const [a, b] = [await p.file("a.txt", "first"), await p.file("b.txt", "second")];
+  const args = (...paths: string[]) => ["send", "--connection", p.id, "--key", "lost-0001", ...paths.flatMap((x) => ["--file", x])];
+  // The files are uploaded and the message is saved, but it does not get through: HEAD fails on the server.
+  let head = true;
+  const put = p.r2.objects.set.bind(p.r2.objects);
+  p.r2.objects.set = (key, data) => { put(key, data); if (head) p.r2.state.failKeys.add(key); return p.r2.objects; };
+  const first = (await p.D(args(a, b), "x")).out;
+  expect(first.error).toMatchObject({ code: "storage_unavailable", message: expect.stringContaining("same --key") });
+  expect(await sql`select 1 from messages`).toHaveLength(0);
+  head = false;
+  p.r2.state.failKeys.clear();
+  await rm(a);
+  await rm(b);
+  await mkdir(b);
+  // Not the same command: another name, order, number of files or text.
+  const other = await p.file("c.txt", "first");
+  const refused = await Promise.all([p.D(args(other, b), "x"), p.D(args(a), "x"), p.D(args(a, b), "y"), p.D(args(b, a), "x"), p.D(args(join(p.work, "nope"), b), "x")]);
+  expect(refused.map((r) => r.out.error.code)).toEqual(["key_reused", "key_reused", "key_reused", "file_not_found", "file_not_found"]);
+
+  const files = [{ name: "a.txt", size: 5 }, { name: "b.txt", size: 6 }];
+  const sent = (await p.D(args(a, b), "x")).out;
+  expect(sent).toMatchObject({ sent: true, duplicate: false, files });
+  expect((await p.D(args(a, b), "x")).out).toEqual({ ...sent, duplicate: true });
+  expect(p.r2.requests.filter((r) => r.method === "PUT")).toHaveLength(2);
+  // A file that is there again must have the same content.
+  await writeFile(a, "changed");
+  expect((await p.D(args(a, b), "x")).out.error.code).toBe("key_reused");
+  const [m] = (await p.R(["inbox"])).out.messages;
+  const got = (await p.R(["download", "--message", m.id])).out.files;
+  expect(await Promise.all(got.map((f: { path: string }) => readFile(f.path, "utf8")))).toEqual(["first", "second"]);
+});
+
 test("version 3 helpers keep working beside version 4, in both directions, and still show the text of a message with files", { timeout: 60_000 }, async () => {
   const p = await pair();
   // Same folder and keys: version 3 sends text, version 4 reads it, and the other way round.
@@ -281,6 +315,13 @@ test("version 3 helpers keep working beside version 4, in both directions, and s
   const got = (await p.D(["download", "--message", row!.id])).out;
   expect(got.ok).toBe(true);
   expect(await readFile(got.files[0].path, "utf8")).toBe("content");
+  // That kept the file keys, so it works again after the ack, when the server has blanked the message.
+  expect((await stat(join(p.dbot, "attachments", `${row!.id}.json`))).mode & 0o777).toBe(0o600);
+  await p.w.api("ack_messages", { token: p.david, body: { message_ids: [row!.id] } });
+  await sql`update messages set body = '', body_blanked_at = now() where id = ${row!.id}`;
+  const again = (await p.D(["download", "--message", row!.id])).out;
+  expect(again.ok).toBe(true);
+  expect(await readFile(again.files[0].path, "utf8")).toBe("content");
 });
 
 test("a server without storage: files are refused with a clear message, text still goes", { timeout: 60_000 }, async () => {

@@ -15,8 +15,8 @@ const hex = (data: string) => createHash("sha256").update(data).digest("hex");
 export async function mockR2() {
   const objects = new Map<string, Buffer>();
   const requests: { method: string; key: string; status: number; headers: http.IncomingHttpHeaders }[] = [];
-  /** When set, every request is answered with this status. */
-  const state: { fail: number | null } = { fail: null };
+  /** When fail is set, every request is answered with that status; failKeys always get a 500. */
+  const state = { fail: null as number | null, failKeys: new Set<string>() };
 
   const verify = (req: http.IncomingMessage): boolean => {
     const [path, rawQuery = ""] = req.url!.split("?") as [string, string?];
@@ -47,6 +47,7 @@ export async function mockR2() {
         res.writeHead(status, headers).end(body);
       };
       if (state.fail) return reply(state.fail);
+      if (state.failKeys.has(key)) return reply(500);
       if (!req.url!.startsWith(`/${BUCKET}/`) || !verify(req)) return reply(403);
       const object = objects.get(key);
       if (req.method === "PUT") {
