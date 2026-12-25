@@ -30,6 +30,8 @@ export const DOC_FILES: Record<string, string> = {
   "/privacy.html": "privacy.html",
   "/terms": "terms.html",
   "/terms.html": "terms.html",
+  "/changelog": "changelog.html",
+  "/changelog.html": "changelog.html",
 };
 
 /**
