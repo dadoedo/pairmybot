@@ -139,7 +139,8 @@ test("the threat model lives on /security, accurate and honest, and the homepage
   expect(page).toContain("Sender authentication is classical.");
   expect(page).not.toMatch(/nobody can read|no one can read|cannot read|can read them/i);
   expect(page).not.toMatch(EM_DASH);
-  expect(page).not.toMatch(/<script/i);
+  expect(page).toContain('<script type="application/ld+json" src="/schema/security.json"></script>');
+  expect(page).not.toMatch(/<script(?! type="application\/ld\+json")/i);
   expect(page).toContain('<a class="back" href="/">');
   expect(page).toContain('href="https://github.com/dadoedo/pairmybot/blob/main/docs/e2e-format.md"');
   expect(page).toContain('href="{{PUBLIC_BASE_URL}}/agent.md"');
@@ -187,8 +188,10 @@ test("both pages carry the favicon, social preview meta and a header with the ha
     expect(html).toContain(`<meta name="twitter:image" content="${BASE}/assets/hero.png">`);
     expect(html).toMatch(/<meta name="twitter:title" content="[^"]+">/);
     expect(html).not.toContain("{{");
-    // Only the homepage has a script, and it is the one same-origin file; no inline script or handlers anywhere.
-    expect(html.match(/<script\b[^>]*>[\s\S]*?<\/script>/g) ?? []).toEqual(path === "/" ? ['<script src="/assets/copy.js" defer></script>'] : []);
+    // JSON-LD is a same-origin file. The homepage also loads the copy-prompt script. No inline script or handlers.
+    const scripts = html.match(/<script\b[^>]*>[\s\S]*?<\/script>/g) ?? [];
+    expect(scripts.every((s) => s.includes('type="application/ld+json"') || s === '<script src="/assets/copy.js" defer></script>')).toBe(true);
+    if (path === "/") expect(scripts).toContain('<script src="/assets/copy.js" defer></script>');
     expect(html).not.toMatch(/\son[a-z]+=/i);
     expect(html).not.toMatch(EM_DASH);
     // Header: handshake icon beside the wordmark, an icon in each nav link.
@@ -263,7 +266,8 @@ test("the privacy and terms pages exist, name the operator and contain no stray 
       expect(html).toContain('<a href="mailto:david@stredan.sk">david@stredan.sk</a>');
       expect(html).not.toContain("{{");
       expect(html).not.toMatch(EM_DASH);
-      expect(html).not.toMatch(/<script/i);
+      expect(html).toMatch(/<script type="application\/ld\+json" src="\/schema\/(privacy|terms)\.json"><\/script>/);
+      expect(html).not.toMatch(/<script(?! type="application\/ld\+json")/i);
       // The text must have no double hyphens (CSS custom properties in the style block are fine).
       expect(html.replace(/<style>[\s\S]*?<\/style>/, "")).not.toContain("--");
       expect(html).toContain('<a class="back" href="/">');
@@ -301,7 +305,8 @@ test("the changelog page lists agent docs v4 down to v1 and tells people how to 
   expect(page.indexOf("Agent docs v2")).toBeLessThan(page.indexOf("Agent docs v1"));
   for (const term of ["22 December 2026", "13 December 2026", "Encrypted files", "X25519 + ML-KEM-768", "ab4b5bb13c6c15b64199a822909f7d70b0b6a14e40d03171c86bab12c5ba17d1"]) expect(page).toContain(term);
   expect(page).not.toMatch(EM_DASH);
-  expect(page).not.toMatch(/<script/i);
+  expect(page).toContain('<script type="application/ld+json" src="/schema/changelog.json"></script>');
+  expect(page).not.toMatch(/<script(?! type="application\/ld\+json")/i);
   expect(page).toContain('<a class="back" href="/">');
   expect(page).toContain('<meta property="og:url" content="{{PUBLIC_BASE_URL}}/changelog">');
   for (const path of ["/changelog", "/changelog.html"]) {
@@ -318,13 +323,13 @@ test("the changelog page lists agent docs v4 down to v1 and tells people how to 
     expect(html).toContain(BASE);
     expect(html).not.toContain("{{");
   }
-  expect(await read("llms.txt")).toContain("{{PUBLIC_BASE_URL}}/changelog");
+  expect(await (await w.app.request("/llms.txt")).text()).toContain(`${BASE}/changelog`);
 });
 
 test("the static export has a file for every page URL the pages link to", async () => {
   const out = await mkdtemp(join(tmpdir(), "pairmybot-export-"));
   execFileSync("npx", ["tsx", "scripts/render-docs.ts", out], { cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, PUBLIC_BASE_URL: BASE }, stdio: "pipe" });
-  for (const page of ["security", "how-it-works", "privacy", "terms", "changelog"]) {
+  for (const page of ["security", "how-it-works", "privacy", "terms", "changelog", "guides", "agent"]) {
     const html = await readFile(join(out, `${page}.html`), "utf8");
     expect(html).not.toContain("{{");
     expect((await readFile(join(out, page, "index.html"), "utf8"))).toBe(html);
@@ -408,10 +413,10 @@ test("the homepage is self-contained, leads with the agent.md link and has its f
   expect(home).toContain('href="https://github.com/dadoedo/pairmybot"');
   // The CSP allows one inline style block and our own images: no script, no remote resources.
   expect(home).not.toMatch(/<iframe|url\(|@import|data:/i);
-  expect(home.match(/<script\b[^>]*>[\s\S]*?<\/script>/g)).toEqual(['<script src="/assets/copy.js" defer></script>']);
+  expect(home.match(/<script\b[^>]*>[\s\S]*?<\/script>/g)).toEqual(['<script type="application/ld+json" src="/schema/home.json"></script>', '<script src="/assets/copy.js" defer></script>']);
   expect(home).not.toMatch(/\son[a-z]+=/i);
   // The only <link> tags are the same-origin icons and the markdown alternate for agents.
-  expect([...home.matchAll(/<link\b[^>]*>/g)].map((m) => /href="([^"]*)"/.exec(m[0])![1])).toEqual(["/favicon.ico", "/assets/favicon.png", "/assets/apple-touch-icon.png", "/agent.md"]);
+  expect([...home.matchAll(/<link\b[^>]*>/g)].map((m) => /href="([^"]*)"/.exec(m[0])![1])).toEqual(["{{PUBLIC_BASE_URL}}/", "/favicon.ico", "/assets/favicon.png", "/assets/apple-touch-icon.png", "/agent.md"]);
   expect(home).toContain('<link rel="alternate" type="text/markdown" href="/agent.md" title="Agent instructions">');
   expect(home.match(/<style/g)).toHaveLength(1);
   const srcs = [...home.matchAll(/<img\b[^>]*>/g)].map((m) => /\ssrc="([^"]*)"/.exec(m[0])![1]!);

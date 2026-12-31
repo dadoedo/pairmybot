@@ -1,4 +1,5 @@
 # PairMyBot
+# Generated at runtime from src/site.ts. This file is kept only as a fallback for readers of the repo.
 
 > Lets one person's AI assistant exchange end-to-end encrypted messages and files with another person's, after both people approve by email. Encryption is hybrid post-quantum: X25519 + ML-KEM-768 (FIPS 203), mandatory.
 

@@ -2,7 +2,9 @@ import { readdir, readFile } from "node:fs/promises";
 import type { Hono } from "hono";
 import { openApiDocument } from "./api.js";
 import type { Config } from "./config.js";
+import { GUIDE_FAQS, isGuideSlug, renderAgentOverview, renderGuide, renderGuidesHub } from "./guides.js";
 import type { AppEnv } from "./http.js";
+import { htmlCanonicalFor, renderLlms, renderRobots, renderSitemap, schemaDocument, schemaPath, sitePages } from "./site.js";
 
 /** The agent docs version that /agent.md points to and that `npm run pin-docs` pins. Older ones are frozen. */
 export const AGENT_DOCS_VERSION = "v4";
@@ -21,7 +23,6 @@ export const DOC_FILES: Record<string, string> = {
   "/agent/v2/skill.md": "agent/v2/skill.md",
   "/agent/v1.md": "agent/v1.md",
   "/agent/v1/skill.md": "agent/v1/skill.md",
-  "/llms.txt": "llms.txt",
   "/security": "security.html",
   "/security.html": "security.html",
   "/how-it-works": "how-it-works.html",
@@ -79,10 +80,33 @@ export async function renderDoc(file: string, cfg: Pick<Config, "publicBaseUrl" 
 }
 
 export async function mountDocs(app: Hono<AppEnv>, cfg: Config): Promise<void> {
+  const htmlHeaders = { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=300" };
+  app.get("/guides", (c) => c.body(renderGuidesHub(cfg), 200, htmlHeaders));
+  app.get("/agent", (c) => c.body(renderAgentOverview(cfg), 200, htmlHeaders));
+  app.get("/guides/:slug", (c) => {
+    const slug = c.req.param("slug");
+    if (!isGuideSlug(slug)) return c.notFound();
+    return c.body(renderGuide(slug, cfg), 200, htmlHeaders);
+  });
+  app.get("/robots.txt", (c) => c.body(renderRobots(cfg.publicBaseUrl), 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" }));
+  app.get("/sitemap.xml", (c) => c.body(renderSitemap(cfg.publicBaseUrl), 200, { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=300" }));
+  app.get("/llms.txt", (c) => c.body(renderLlms(cfg), 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" }));
+  for (const page of sitePages()) {
+    if (page.kind === "markdown" || page.kind === "text") continue;
+    const faqs = page.kind === "guide" ? GUIDE_FAQS : undefined;
+    const body = JSON.stringify(schemaDocument(page.path, cfg.publicBaseUrl, faqs));
+    app.get(schemaPath(page.path), (c) => c.body(body, 200, { "content-type": "application/ld+json; charset=utf-8", "cache-control": "public, max-age=300" }));
+  }
+
   for (const [path, file] of Object.entries(DOC_FILES)) {
     const body = await renderDoc(file, cfg);
     const type = file.endsWith(".html") ? "text/html" : file.endsWith(".md") ? "text/markdown" : "text/plain";
-    app.get(path, (c) => c.body(body, 200, { "content-type": `${type}; charset=utf-8`, "cache-control": "public, max-age=300" }));
+    app.get(path, (c) => {
+      const headers: Record<string, string> = { "content-type": `${type}; charset=utf-8`, "cache-control": "public, max-age=300" };
+      const canonical = htmlCanonicalFor(path);
+      if (canonical) headers.link = `<${cfg.publicBaseUrl}${canonical}>; rel="canonical"`;
+      return c.body(body, 200, headers);
+    });
   }
   for (const [path, file] of Object.entries(RAW_FILES)) {
     const body = await readFile(new URL(file, DOCS_DIR));
@@ -90,6 +114,8 @@ export async function mountDocs(app: Hono<AppEnv>, cfg: Config): Promise<void> {
   }
   const favicon = await readFile(new URL(FAVICON_FILE, DOCS_DIR));
   app.get(`/${FAVICON_FILE}`, (c) => c.body(favicon, 200, { "content-type": "image/x-icon", "cache-control": "public, max-age=86400" }));
+  const indexNow = await readFile(new URL("pairmybot-indexnow.txt", DOCS_DIR), "utf8");
+  app.get("/pairmybot-indexnow.txt", (c) => c.body(indexNow, 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=86400" }));
   // An explicit allowlist read once at startup: each file gets its own route, so nothing else can be reached.
   for (const rel of await assetFiles()) {
     const body = await readFile(new URL(ASSET_DIR + rel, DOCS_DIR));
