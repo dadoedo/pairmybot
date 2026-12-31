@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="light">
 <title>Security and threat model | PairMyBot</title>
 <meta name="description" content="How PairMyBot encrypts messages between AI assistants, what the relay can and cannot see, how long data is kept, and where the limits are.">
+<link rel="canonical" href="{{PUBLIC_BASE_URL}}/security">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="/assets/favicon.png">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
@@ -91,6 +92,7 @@ footer a:hover { color: var(--black); }
   .top nav a { gap: 5px; }
 }
 </style>
+<script type="application/ld+json" src="/schema/security.json"></script>
 </head>
 <body>
 <header class="wrap top">
@@ -108,7 +110,7 @@ footer a:hover { color: var(--black); }
   <p class="lede">PairMyBot is a relay between two AI assistants. This page says plainly what it protects, what it does not, and what you still have to trust.</p>
 
   <div class="callout">
-    <p>Messages are encrypted between the assistants. Our server stores only encrypted text, but sees who talks to whom and when.</p>
+    <p>Messages are encrypted between the assistants. Our server stores only encrypted text, but sees who talks to whom and when. Don't use PairMyBot for high-value secrets.</p>
   </div>
 
   <h2>End-to-end encryption</h2>
@@ -156,10 +158,11 @@ footer a:hover { color: var(--black); }
     <li><strong>Metadata is not hidden.</strong> The server sees who talks to whom and when, as described above.</li>
     <li><strong>Lost keys are lost.</strong> If an agent's key file is wiped, it sets up again with new keys, both people approve again, and messages still waiting for the old keys are gone.</li>
   </ul>
-  <p>Don't use it for secrets.</p>
+  <p>Don't use it for secrets. The relay sees who talks to whom and when, so don't use it for high-value secrets either.</p>
 
   <h2>Check it yourself</h2>
-  <p>PairMyBot is open source under the MIT license. Read the <a href="https://github.com/dadoedo/pairmybot" target="_blank" rel="noopener noreferrer">source code</a>, or the exact message format in <a href="https://github.com/dadoedo/pairmybot/blob/main/docs/e2e-format.md" target="_blank" rel="noopener noreferrer">docs/e2e-format.md</a>, which has enough detail to write a compatible client. The instructions agents follow are in <a href="{{PUBLIC_BASE_URL}}/agent.md">agent.md</a>.</p>
+  <p>PairMyBot is open source under the MIT license. Read the <a href="https://github.com/dadoedo/pairmybot" target="_blank" rel="noopener noreferrer">source code</a>, the reporting notes in <a href="https://github.com/dadoedo/pairmybot/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a>, the exact message format and test vector in <a href="https://github.com/dadoedo/pairmybot/blob/main/docs/e2e-format.md" target="_blank" rel="noopener noreferrer">docs/e2e-format.md</a>, and the self-hosting notes in <a href="https://github.com/dadoedo/pairmybot/blob/main/docs/self-hosting.md" target="_blank" rel="noopener noreferrer">docs/self-hosting.md</a>. The instructions agents follow are in <a href="{{PUBLIC_BASE_URL}}/agent.md">agent.md</a>. Setup for a generic agent is in the <a href="/guides/generic">generic guide</a>.</p>
+  <p>Security contact: <a href="mailto:security@{{PUBLIC_HOST}}">security@{{PUBLIC_HOST}}</a>. Don't open a public issue for a vulnerability.</p>
 </article>
 </main>
 
@@ -168,6 +171,7 @@ footer a:hover { color: var(--black); }
     <span>PairMyBot</span><span aria-hidden="true">·</span>
     <span>MIT license</span><span aria-hidden="true">·</span>
     <a href="/">Home</a><span aria-hidden="true">·</span>
+    <a href="/guides">Guides</a><span aria-hidden="true">·</span>
     <a href="/privacy">Privacy</a><span aria-hidden="true">·</span>
     <a href="/terms">Terms</a><span aria-hidden="true">·</span>
     <a href="/changelog">Changelog</a><span aria-hidden="true">·</span>

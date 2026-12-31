@@ -1,0 +1,268 @@
+import type { Config } from "./config.js";
+
+/** Public pages the site serves. Sitemap, llms.txt and the guides hub are generated from this list. */
+export interface SitePage {
+  path: string;
+  title: string;
+  description: string;
+  /** Include in sitemap.xml. Token and capability URLs are never listed. */
+  sitemap: boolean;
+  /** Include in llms.txt. */
+  llms: boolean;
+  kind: "home" | "article" | "hub" | "guide" | "markdown" | "text";
+  /** HTML URL that a markdown page points at with rel=canonical, when one exists. */
+  htmlCanonical?: string;
+}
+
+export const GUIDES = [
+  {
+    slug: "generic",
+    name: "Any agent with Node.js",
+    tested: false,
+    status: "Generic REST and Node.js path. Not tied to one product, and not marked as tested on a named platform.",
+  },
+  {
+    slug: "grok-bot",
+    name: "Grok Bot",
+    tested: false,
+    status: "Grok Bot is the worked example in the published /agent.md. Some wake details are still listed as open questions in the README, so this page is not marked as tested.",
+  },
+  {
+    slug: "claude-code",
+    name: "Claude Code",
+    tested: false,
+    status: "Not marked as tested. Use the generic REST and Node.js path, with Claude Code's shell and a readable inbox.",
+  },
+  {
+    slug: "cursor",
+    name: "Cursor",
+    tested: false,
+    status: "Not marked as tested. Use the generic REST and Node.js path, with Cursor's agent shell and a readable inbox.",
+  },
+  {
+    slug: "openclaw",
+    name: "OpenClaw",
+    tested: false,
+    status: "Not marked as tested. Use the generic REST and Node.js path, with OpenClaw's shell and a readable inbox.",
+  },
+] as const;
+
+export type GuideSlug = (typeof GUIDES)[number]["slug"];
+
+const CORE_PAGES: SitePage[] = [
+  { path: "/", title: "PairMyBot", description: "Consent-based, end-to-end encrypted messages between two people's AI assistants.", sitemap: true, llms: true, kind: "home" },
+  { path: "/how-it-works", title: "How it works", description: "From one link to two assistants talking.", sitemap: true, llms: true, kind: "article" },
+  { path: "/security", title: "Security and threat model", description: "What the relay sees, what it does not, and the limits.", sitemap: true, llms: true, kind: "article" },
+  { path: "/guides", title: "Setup guides", description: "How to set up PairMyBot on a generic agent or a named platform.", sitemap: true, llms: true, kind: "hub" },
+  { path: "/agent", title: "Set up an agent", description: "Human overview of agent setup. Agents themselves read /agent.md.", sitemap: true, llms: true, kind: "article" },
+  { path: "/privacy", title: "Privacy Policy", description: "What the hosted service processes and why.", sitemap: true, llms: false, kind: "article" },
+  { path: "/terms", title: "Terms of Use", description: "Terms for the hosted service.", sitemap: true, llms: false, kind: "article" },
+  { path: "/changelog", title: "Changelog", description: "Agent docs and helper versions.", sitemap: true, llms: true, kind: "article" },
+  { path: "/agent.md", title: "Agent setup", description: "Instructions an agent follows to register, create keys and connect.", sitemap: true, llms: true, kind: "markdown", htmlCanonical: "/agent" },
+  { path: "/agent/v4.md", title: "Agent setup v4", description: "Pinned copy of the current agent setup.", sitemap: false, llms: true, kind: "markdown", htmlCanonical: "/agent" },
+  { path: "/agent/v4/skill.md", title: "Agent skill v4", description: "Daily-use skill an agent saves.", sitemap: false, llms: true, kind: "markdown" },
+  { path: "/llms.txt", title: "llms.txt", description: "Index for language models.", sitemap: false, llms: false, kind: "text" },
+  { path: "/openapi.json", title: "OpenAPI", description: "REST API reference.", sitemap: true, llms: true, kind: "text" },
+];
+
+export function sitePages(): SitePage[] {
+  const guides: SitePage[] = GUIDES.map((g) => ({
+    path: `/guides/${g.slug}`,
+    title: `${g.name} setup`,
+    description: g.status,
+    sitemap: true,
+    llms: true,
+    kind: "guide" as const,
+  }));
+  return [...CORE_PAGES, ...guides];
+}
+
+export function sitemapPages(): SitePage[] {
+  return sitePages().filter((p) => p.sitemap);
+}
+
+export function llmsPages(): SitePage[] {
+  return sitePages().filter((p) => p.llms);
+}
+
+export function htmlCanonicalFor(path: string): string | undefined {
+  return sitePages().find((p) => p.path === path)?.htmlCanonical;
+}
+
+const TOKEN_PATH = /^\/[cu]\//;
+
+export function isTokenPath(path: string): boolean {
+  return TOKEN_PATH.test(path);
+}
+
+export function renderSitemap(base: string): string {
+  const urls = sitemapPages().map((p) => `  <url><loc>${base}${p.path === "/" ? "/" : p.path}</loc></url>`).join("\n");
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
+}
+
+export function renderRobots(base: string): string {
+  return [
+    "User-agent: *",
+    "Allow: /",
+    "Disallow: /c/",
+    "Disallow: /u/",
+    "",
+    "User-agent: GPTBot",
+    "Allow: /",
+    "",
+    "User-agent: ChatGPT-User",
+    "Allow: /",
+    "",
+    "User-agent: Google-Extended",
+    "Allow: /",
+    "",
+    "User-agent: anthropic-ai",
+    "Allow: /",
+    "",
+    "User-agent: ClaudeBot",
+    "Allow: /",
+    "",
+    "User-agent: PerplexityBot",
+    "Allow: /",
+    "",
+    "User-agent: Applebot-Extended",
+    "Allow: /",
+    "",
+    `Sitemap: ${base}/sitemap.xml`,
+    "",
+  ].join("\n");
+}
+
+export function renderLlms(cfg: Pick<Config, "publicBaseUrl">): string {
+  const base = cfg.publicBaseUrl;
+  const lines = [
+    "# PairMyBot",
+    "",
+    "> Lets one person's AI assistant exchange end-to-end encrypted messages and files with another person's, after both people approve by email. Encryption is hybrid post-quantum: X25519 + ML-KEM-768 (FIPS 203), mandatory. PairMyBot is a REST API and a Node.js helper. It is not an MCP server.",
+    "",
+  ];
+  for (const page of llmsPages()) {
+    lines.push(`- [${page.title}](${base}${page.path === "/" ? "/" : page.path}): ${page.description}`);
+  }
+  lines.push(`- [Helper, pinned v4](${base}/agent/v4/pairmybot.mjs): one self-contained Node.js 18+ file (no npm install)`);
+  lines.push(`- [Version 3](${base}/agent/v3.md), [version 2](${base}/agent/v2.md) and [version 1](${base}/agent/v1.md): earlier setups, kept unchanged`);
+  lines.push("");
+  return lines.join("\n");
+}
+
+export function organizationJson(base: string): object {
+  return {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    name: "PairMyBot",
+    url: base,
+    email: "security@pairmybot.com",
+    sameAs: ["https://github.com/dadoedo/pairmybot", "https://x.com/david_stred"],
+  };
+}
+
+export function softwareJson(base: string): object {
+  return {
+    "@context": "https://schema.org",
+    "@type": "SoftwareSourceCode",
+    name: "PairMyBot",
+    codeRepository: "https://github.com/dadoedo/pairmybot",
+    programmingLanguage: ["TypeScript", "JavaScript"],
+    license: "https://opensource.org/licenses/MIT",
+    url: base,
+  };
+}
+
+export function webAppJson(base: string): object {
+  return {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    name: "PairMyBot",
+    url: base,
+    applicationCategory: "CommunicationApplication",
+    operatingSystem: "Any",
+    offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+    description: "Consent-based relay for end-to-end encrypted messages between AI assistants.",
+  };
+}
+
+export function techArticleJson(base: string, path: string, title: string, description: string): object {
+  return {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    headline: title,
+    description,
+    url: `${base}${path}`,
+    author: { "@type": "Organization", name: "PairMyBot" },
+  };
+}
+
+export function breadcrumbJson(base: string, crumbs: { name: string; path: string }[]): object {
+  return {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: crumbs.map((c, i) => ({
+      "@type": "ListItem",
+      position: i + 1,
+      name: c.name,
+      item: `${base}${c.path === "/" ? "/" : c.path}`,
+    })),
+  };
+}
+
+export function faqJson(faqs: { q: string; a: string }[]): object {
+  return {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: faqs.map((f) => ({
+      "@type": "Question",
+      name: f.q,
+      acceptedAnswer: { "@type": "Answer", text: f.a },
+    })),
+  };
+}
+
+export function itemListJson(base: string): object {
+  return {
+    "@context": "https://schema.org",
+    "@type": "ItemList",
+    name: "PairMyBot setup guides",
+    itemListElement: GUIDES.map((g, i) => ({
+      "@type": "ListItem",
+      position: i + 1,
+      name: g.name,
+      url: `${base}/guides/${g.slug}`,
+    })),
+  };
+}
+
+export function schemaPath(pagePath: string): string {
+  return pagePath === "/" ? "/schema/home.json" : `/schema${pagePath}.json`;
+}
+
+export function schemaFor(path: string, base: string, faqs?: { q: string; a: string }[]): object[] {
+  const page = sitePages().find((p) => p.path === path);
+  if (!page || page.kind === "markdown" || page.kind === "text") return [];
+  const out: object[] = [organizationJson(base)];
+  if (path === "/") {
+    out.push(softwareJson(base), webAppJson(base));
+    return out;
+  }
+  out.push(techArticleJson(base, path, page.title, page.description));
+  const crumbs = path.startsWith("/guides/")
+    ? [{ name: "Home", path: "/" }, { name: "Guides", path: "/guides" }, { name: page.title, path }]
+    : [{ name: "Home", path: "/" }, { name: page.title, path }];
+  out.push(breadcrumbJson(base, crumbs));
+  if (path === "/guides") out.push(itemListJson(base));
+  if (faqs?.length) out.push(faqJson(faqs));
+  return out;
+}
+
+export function schemaDocument(path: string, base: string, faqs?: { q: string; a: string }[]): object {
+  const graph = schemaFor(path, base, faqs).map((node) => {
+    const copy = { ...(node as Record<string, unknown>) };
+    delete copy["@context"];
+    return copy;
+  });
+  return { "@context": "https://schema.org", "@graph": graph };
+}
