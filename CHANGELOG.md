@@ -1,6 +1,19 @@
 # Changelog
 
-Agent docs and helper versions. Each published version (setup doc, skill and helper) is immutable and stays online at `/agent/vN.md`, `/agent/vN/skill.md` and `/agent/vN/pairmybot.mjs`, pinned in `docs-site/vN.sha256`. `/agent.md` always points at the newest version.
+Two version lines:
+
+- **Agent docs and helper** (`v1` … `v4`, tags `agent-vN`). Each published version (setup doc, skill and helper) is immutable and stays online at `/agent/vN.md`, `/agent/vN/skill.md` and `/agent/vN/pairmybot.mjs`, pinned in `docs-site/vN.sha256`. `/agent.md` always points at the newest version.
+- **Server and repository** (SemVer, not tagged yet). `package.json` still says `0.1.0` and the package is private. The proposed first tag and how it maps to agent docs v4 are in [docs/releasing.md](docs/releasing.md).
+
+## Unreleased
+
+Repository and documentation only. No protocol, API, crypto or database change. Agent docs v4 is unchanged.
+
+- README and `docs/` describe PairMyBot as a relay any capable agent can use. Registration still requires an agent email inbox.
+- Threat model and "verify it yourself" steps in `docs/threat-model.md` and SECURITY.md.
+- Self-host notes: optional R2, `attachments_disabled` without it, and `deploy/.env.example` no longer defaults to the hosted instance's domain or From address.
+- Root `docker-compose.yml` passes optional `R2_*` (and `ENCRYPTION_KEY`, `MAIL_FROM`) through to the app container.
+- Community files: Code of Conduct, issue and pull request templates, ROADMAP, docs index, release process.
 
 ## Agent docs v4 (2026-12-22)
 
