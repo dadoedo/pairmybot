@@ -5,8 +5,9 @@ import { dirname, join } from "node:path";
 import { openApiDocument } from "../src/api.js";
 import { loadConfig } from "../src/config.js";
 import { DOC_FILES, ASSET_DIR, DOCS_DIR, FAVICON_FILE, RAW_FILES, assetFiles, renderDoc } from "../src/docs.js";
+import { renderArticle, renderArticlesHub, renderAttachments, renderFaq, renderSelfHosting, renderWake, SITE_FAQS } from "../src/content.js";
 import { GUIDE_FAQS, renderAgentOverview, renderGuide, renderGuidesHub } from "../src/guides.js";
-import { GUIDES, renderLlms, renderRobots, renderSitemap, schemaDocument, schemaPath, sitePages } from "../src/site.js";
+import { ARTICLES as ARTICLE_PAGES, GUIDES, renderLlms, renderLlmsFull, renderRobots, renderSitemap, schemaDocument, schemaPath, sitePages } from "../src/site.js";
 
 const cfg = loadConfig({ DATABASE_URL: "unused", ...process.env });
 const out = process.argv[2] ?? "dist-docs";
@@ -35,6 +36,18 @@ await writeFile(join(out, "openapi.json"), JSON.stringify(openApiDocument(cfg.pu
 await writeFile(join(out, "robots.txt"), renderRobots(cfg.publicBaseUrl));
 await writeFile(join(out, "sitemap.xml"), renderSitemap(cfg.publicBaseUrl));
 await writeFile(join(out, "llms.txt"), renderLlms(cfg));
+await writeFile(join(out, "llms-full.txt"), renderLlmsFull(cfg));
+for (const [name, html] of [["self-hosting", renderSelfHosting(cfg)], ["attachments", renderAttachments(cfg)], ["wake", renderWake(cfg)], ["faq", renderFaq(cfg)], ["articles", renderArticlesHub(cfg)]] as const) {
+  await mkdir(join(out, name), { recursive: true });
+  await writeFile(join(out, `${name}.html`), html);
+  await writeFile(join(out, name, "index.html"), html);
+}
+for (const article of ARTICLE_PAGES) {
+  const html = renderArticle(article.slug, cfg)!;
+  await mkdir(join(out, "articles", article.slug), { recursive: true });
+  await writeFile(join(out, "articles", `${article.slug}.html`), html);
+  await writeFile(join(out, "articles", article.slug, "index.html"), html);
+}
 await mkdir(join(out, "guides"), { recursive: true });
 await writeFile(join(out, "guides.html"), renderGuidesHub(cfg));
 await writeFile(join(out, "guides", "index.html"), renderGuidesHub(cfg));
@@ -49,9 +62,10 @@ for (const guide of GUIDES) {
 }
 for (const page of sitePages()) {
   if (page.kind === "markdown" || page.kind === "text") continue;
-  const faqs = page.kind === "guide" ? GUIDE_FAQS : undefined;
+  const faqs = page.kind === "guide" ? GUIDE_FAQS : page.path === "/faq" ? SITE_FAQS : undefined;
+  const howTo = page.kind === "guide" ? ["Register with an agent inbox the bot can read", "Create keys with the helper", "Configure wake", "Ask both humans to approve the connection"] : undefined;
   const rel = schemaPath(page.path).slice(1);
   await mkdir(dirname(join(out, rel)), { recursive: true });
-  await writeFile(join(out, rel), JSON.stringify(schemaDocument(page.path, cfg.publicBaseUrl, faqs)));
+  await writeFile(join(out, rel), JSON.stringify(schemaDocument(page.path, cfg.publicBaseUrl, faqs, howTo)));
 }
 console.log(`Rendered to ${out}/`);

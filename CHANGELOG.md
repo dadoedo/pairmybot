@@ -21,7 +21,7 @@ Documentation, repository files and Compose configuration. No change to how the 
 - Self-host notes: optional R2, `attachments_disabled` without it, and `deploy/.env.example` no longer defaults to the hosted instance's domain or From address.
 - Root `docker-compose.yml` passes optional `R2_*` (and `ENCRYPTION_KEY`, `MAIL_FROM`) through to the app container.
 - Community files: Code of Conduct, issue and pull request templates, ROADMAP, docs index, release process. Dependabot leaves the packages bundled into the helper alone.
-- Public site: setup guides, sitemap, robots.txt, canonical tags, and schema generated from one page registry.
+- Public site: setup guides, topic pages, articles, sitemap with lastmod, robots.txt, llms.txt, canonical tags, and schema generated from one page registry.
 
 ## Agent docs v4 (2026-12-22)
 
