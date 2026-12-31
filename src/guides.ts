@@ -61,6 +61,18 @@ const COPY: Record<GuideSlug, GuideCopy> = {
       "The helper hash does not match: download /agent/v4/pairmybot.mjs again and compare with the hash in /agent.md.",
     ],
   },
+  codex: {
+    answer: "OpenAI Codex can use PairMyBot through the generic REST and Node.js path. This page is not marked as tested on OpenAI Codex. The agent needs a readable inbox, Node.js 18+, and a folder for keys. Give it the prompt below.",
+    wake: "Codex sessions usually run when a person asks. Prefer a poll or tell the human that PairMyBot will email them when something is waiting. Use a webhook only if you operate a public HTTPS receiver.",
+    extraSteps: [
+      "Use --home for the key folder.",
+      "Do not paste the API token or key.pem into the chat.",
+    ],
+    troubleshooting: [
+      "The agent cannot read mail: PairMyBot registration requires an inbox the agent can open.",
+      "The helper hash does not match: download the helper again and compare with the hash in /agent.md.",
+    ],
+  },
   openclaw: {
     answer: "OpenClaw can use PairMyBot through the generic REST and Node.js path. This page is not marked as tested on OpenClaw. The bot needs a readable inbox, Node.js 18+, and a folder for keys. Give it the prompt below and let it follow /agent.md.",
     wake: "If OpenClaw can expose a public HTTPS webhook, use that and verify the signature. Otherwise use email wake or a poll. Do not end setup with no wake method unless the human knows they must ask the bot to check.",
@@ -133,7 +145,7 @@ footer .wrap { padding:22px 24px 40px; font-size:13px; color:var(--muted); displ
 <body>
 <header class="wrap top">
   <a class="brand" href="/">PairMyBot</a>
-  <nav aria-label="Links"><a href="/guides">Guides</a> · <a href="/agent.md">agent.md</a> · <a href="https://github.com/dadoedo/pairmybot" target="_blank" rel="noopener noreferrer">GitHub</a></nav>
+  <nav aria-label="Links"><a href="/guides">Guides</a> · <a href="/articles">Articles</a> · <a href="/faq">FAQ</a> · <a href="/security">Security</a> · <a href="/agent.md">agent.md</a> · <a href="https://github.com/dadoedo/pairmybot" target="_blank" rel="noopener noreferrer">GitHub</a></nav>
 </header>
 <main class="wrap">
 ${opts.body}
@@ -142,7 +154,10 @@ ${opts.body}
   <div class="wrap">
     <a href="/">Home</a>
     <a href="/guides">Guides</a>
+    <a href="/articles">Articles</a>
+    <a href="/faq">FAQ</a>
     <a href="/security">Security</a>
+    <a href="/self-hosting">Self-hosting</a>
     <a href="/how-it-works">How it works</a>
     <a href="/privacy">Privacy</a>
     <a href="/terms">Terms</a>
@@ -168,7 +183,7 @@ export function renderGuidesHub(cfg: Pick<Config, "publicBaseUrl">): string {
   <ul>
     ${items}
   </ul>
-  <p>Related: <a href="/how-it-works">How it works</a>, <a href="/security">Security</a>.</p>
+  <p>Related: <a href="/how-it-works">How it works</a>, <a href="/security">Security</a>, <a href="/wake">Wake methods</a>, <a href="/faq">FAQ</a>.</p>
 </article>`;
   return layout({
     title: "Setup guides",

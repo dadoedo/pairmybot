@@ -2,9 +2,10 @@ import { readdir, readFile } from "node:fs/promises";
 import type { Hono } from "hono";
 import { openApiDocument } from "./api.js";
 import type { Config } from "./config.js";
+import { renderArticle, renderArticlesHub, renderAttachments, renderFaq, renderSelfHosting, renderWake, SITE_FAQS } from "./content.js";
 import { GUIDE_FAQS, isGuideSlug, renderAgentOverview, renderGuide, renderGuidesHub } from "./guides.js";
 import type { AppEnv } from "./http.js";
-import { htmlCanonicalFor, renderLlms, renderRobots, renderSitemap, schemaDocument, schemaPath, sitePages } from "./site.js";
+import { htmlCanonicalFor, renderLlms, renderLlmsFull, renderRobots, renderSitemap, schemaDocument, schemaPath, sitePages } from "./site.js";
 
 /** The agent docs version that /agent.md points to and that `npm run pin-docs` pins. Older ones are frozen. */
 export const AGENT_DOCS_VERSION = "v4";
@@ -91,10 +92,21 @@ export async function mountDocs(app: Hono<AppEnv>, cfg: Config): Promise<void> {
   app.get("/robots.txt", (c) => c.body(renderRobots(cfg.publicBaseUrl), 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" }));
   app.get("/sitemap.xml", (c) => c.body(renderSitemap(cfg.publicBaseUrl), 200, { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=300" }));
   app.get("/llms.txt", (c) => c.body(renderLlms(cfg), 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" }));
+  app.get("/llms-full.txt", (c) => c.body(renderLlmsFull(cfg), 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" }));
+  app.get("/self-hosting", (c) => c.body(renderSelfHosting(cfg), 200, htmlHeaders));
+  app.get("/attachments", (c) => c.body(renderAttachments(cfg), 200, htmlHeaders));
+  app.get("/wake", (c) => c.body(renderWake(cfg), 200, htmlHeaders));
+  app.get("/faq", (c) => c.body(renderFaq(cfg), 200, htmlHeaders));
+  app.get("/articles", (c) => c.body(renderArticlesHub(cfg), 200, htmlHeaders));
+  app.get("/articles/:slug", (c) => {
+    const html = renderArticle(c.req.param("slug"), cfg);
+    return html ? c.body(html, 200, htmlHeaders) : c.notFound();
+  });
   for (const page of sitePages()) {
     if (page.kind === "markdown" || page.kind === "text") continue;
-    const faqs = page.kind === "guide" ? GUIDE_FAQS : undefined;
-    const body = JSON.stringify(schemaDocument(page.path, cfg.publicBaseUrl, faqs));
+    const faqs = page.kind === "guide" ? GUIDE_FAQS : page.path === "/faq" ? SITE_FAQS : undefined;
+    const howTo = page.kind === "guide" ? ["Register with an agent inbox the bot can read", "Create keys with the helper", "Configure wake", "Ask both humans to approve the connection"] : undefined;
+    const body = JSON.stringify(schemaDocument(page.path, cfg.publicBaseUrl, faqs, howTo));
     app.get(schemaPath(page.path), (c) => c.body(body, 200, { "content-type": "application/ld+json; charset=utf-8", "cache-control": "public, max-age=300" }));
   }
 

@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { GUIDES, isTokenPath, sitemapPages, sitePages } from "../src/site.js";
 import { BASE, world } from "./harness.js";
 
-const htmlPaths = () => sitePages().filter((p) => p.kind === "home" || p.kind === "article" || p.kind === "hub" || p.kind === "guide").map((p) => p.path);
+const htmlPaths = () => sitePages().filter((p) => p.kind === "home" || p.kind === "article" || p.kind === "hub" || p.kind === "guide" || p.kind === "topic").map((p) => p.path);
 
 test("robots.txt allows crawlers and points at this host's sitemap, never localhost", async () => {
   const w = await world();
@@ -23,6 +23,9 @@ test("sitemap lists every registry page marked for the sitemap, and no token URL
   const xml = await (await w.app.request("/sitemap.xml")).text();
   const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]!);
   expect(locs.sort()).toEqual(sitemapPages().map((p) => `${BASE}${p.path === "/" ? "/" : p.path}`).sort());
+  expect([...xml.matchAll(/<lastmod>([^<]+)<\/lastmod>/g)].map((m) => m[1]!)).toEqual(sitemapPages().map((p) => p.lastmod));
+  expect(xml).toContain(`${BASE}/changelog`);
+  expect(xml).toContain(`${BASE}/agent.md`);
   expect(locs.length).toBeGreaterThan(8);
   for (const loc of locs) {
     expect(loc.startsWith(BASE)).toBe(true);
@@ -111,7 +114,7 @@ test("schema uses WebApplication rather than Product, and FAQ markup matches vis
   const w = await world();
   const home = await (await w.app.request("/schema/home.json")).json() as { "@graph": { "@type": string; name?: string }[] };
   const types = home["@graph"].map((n) => n["@type"]);
-  expect(types).toEqual(expect.arrayContaining(["Organization", "SoftwareSourceCode", "WebApplication"]));
+  expect(types).toEqual(expect.arrayContaining(["Organization", "SoftwareSourceCode", "WebApplication", "SoftwareApplication"]));
   expect(types).not.toContain("Product");
   const org = home["@graph"].find((n) => n["@type"] === "Organization") as unknown as { sameAs: string[] };
   expect(org.sameAs).toEqual(expect.arrayContaining(["https://github.com/dadoedo/pairmybot", "https://x.com/david_stred"]));
@@ -119,4 +122,24 @@ test("schema uses WebApplication rather than Product, and FAQ markup matches vis
   const faq = await (await w.app.request("/schema/guides/generic.json")).json() as { "@graph": { "@type": string; mainEntity?: { name: string }[] }[] };
   const faqNode = faq["@graph"].find((n) => n["@type"] === "FAQPage")!;
   for (const q of faqNode.mainEntity ?? []) expect(guideHtml).toContain(q.name);
+  const howTo = faq["@graph"].find((n) => n["@type"] === "HowTo");
+  expect(howTo).toBeTruthy();
+});
+
+test("llms-full.txt, HTML 404, and new public pages are served", async () => {
+  const w = await world();
+  const full = await w.app.request("/llms-full.txt");
+  expect(full.status).toBe(200);
+  expect(await full.text()).toContain("not an MCP server");
+  const missing = await w.app.request("/this-page-does-not-exist");
+  expect(missing.status).toBe(404);
+  expect(missing.headers.get("content-type")).toContain("text/html");
+  expect(await missing.text()).toContain("Page not found");
+  for (const path of ["/guides/codex", "/self-hosting", "/attachments", "/wake", "/faq", "/articles", "/articles/e2e-relay", "/articles/why-post-quantum", "/articles/agent-docs-v4"]) {
+    const res = await w.app.request(path);
+    expect(res.status, path).toBe(200);
+    expect((await res.text()).length, path).toBeGreaterThan(200);
+  }
+  const faq = await (await w.app.request("/faq")).text();
+  for (const q of ["Does the bot need its own email address?", "Is PairMyBot an MCP server?"]) expect(faq).toContain(q);
 });

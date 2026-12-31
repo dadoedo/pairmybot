@@ -6,6 +6,7 @@ import { mountDocs } from "./docs.js";
 import { ApiError } from "./errors.js";
 import type { AppEnv } from "./http.js";
 import { mountPages } from "./pages.js";
+import { renderNotFound } from "./content.js";
 import { isTokenPath } from "./site.js";
 
 export async function createApp(ctx: Ctx): Promise<Hono<AppEnv>> {
@@ -48,7 +49,10 @@ export async function createApp(ctx: Ctx): Promise<Hono<AppEnv>> {
   mountPages(app, ctx);
   await mountDocs(app, ctx.cfg);
 
-  app.notFound((c) => c.json(new ApiError("not_found").toJSON(), 404));
+  app.notFound((c) => {
+    if (c.req.path.startsWith("/v1/") || c.req.path.startsWith("/c/") || c.req.path.startsWith("/u/")) return c.json(new ApiError("not_found").toJSON(), 404);
+    return c.body(renderNotFound(ctx.cfg), 404, { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex" });
+  });
   app.onError((err, c) => {
     let e = err;
     if (!(e instanceof ApiError)) {
