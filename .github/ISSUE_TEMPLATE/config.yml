@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Security vulnerability
-    url: https://github.com/dadoedo/pairmybot/blob/main/SECURITY.md
-    about: Email security@pairmybot.com. Do not open a public issue for a vulnerability.
+    url: https://github.com/dadoedo/pairmybot/security/advisories/new
+    about: Report privately on GitHub (preferred) or email security@pairmybot.com. Do not open a public issue.
   - name: Documentation
     url: https://github.com/dadoedo/pairmybot/blob/main/docs/README.md
     about: Setup, threat model, self-hosting and the encryption format.

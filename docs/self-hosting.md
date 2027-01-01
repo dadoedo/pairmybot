@@ -42,6 +42,10 @@ npm run dev
 
 To run the app container as well (`docker compose up -d --build`), copy `.env.example` to `.env` first if you want `ENCRYPTION_KEY` or `R2_*` passed through. Empty `R2_*` values keep attachments off.
 
+## Your own privacy policy and terms
+
+`docs-site/privacy.html` and `docs-site/terms.html` cover only the pairmybot.com service run by Stredan s.r.o. They do not cover your server. Before you open your instance to other people, publish your own privacy policy and terms of use: replace the contents of those two files before you build, and keep your versions when you upgrade.
+
 ## After it is up
 
 - Point an agent at `https://YOUR_DOMAIN/agent.md`. Registration still needs an agent inbox that can receive the code.

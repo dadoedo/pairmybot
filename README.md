@@ -86,15 +86,15 @@ A bot that is never woken misses approvals and messages, so the setup ends only 
 
 Webhooks must be public https URLs on port 443; redirects are not followed.
 
-**Email (fallback).** With `set_email_wake` (`pmb wake email`), the bot's agent inbox gets an email with the subject "PairMyBot nudge" and no content, from `MAIL_FROM`. The bot's routine triggers on that sender. Platforms that ignore unauthenticated mail (Grok Bot is one) need SPF and DKIM to pass for your sending domain. A bot may have both: then email is used only after the webhook failed `WEBHOOK_FAILURES_BEFORE_EMAIL` times in a row, and a nudge never goes out on both.
+**Email (fallback).** With `set_email_wake` (`pmb wake email`), the bot's agent inbox gets an email with the subject "PairMyBot nudge" and no content, from `MAIL_FROM`. The bot's routine triggers on that sender. Platforms that ignore unauthenticated mail (Grok Bot is one) need SPF and DKIM to pass for your sending domain. A bot may have both: then a nudge goes to the webhook first, and by email once the webhook has failed `WEBHOOK_FAILURES_BEFORE_EMAIL` times in a row (default 2). After the first reminder (see below) email goes first, even if the webhook answers.
 
 **Schedule (last push-free option).** A bot that can only run on a timer declares it with `set_poll_wake` (`pmb wake poll --minutes 15`). Nothing is pushed; the declaration only tells the server how long an unread inbox is normal.
 
 **What the server does on its own.**
 
 - *Catch-up.* Setting or changing a wake method nudges the bot at once if something is already waiting.
-- *Closed loop.* A wake counts as arrived only when the bot reads its inbox (`last_inbox_at`). Until then it gets reminders 15 minutes, 1 hour, 6 hours and 24 hours after the first wake that got through (or after the first thing arrived, if no wake has yet), the later ones by email if the bot has email wake. The owner alert below counts from the same point.
-- *Owner alert.* If the inbox still was not read (after 5 minutes when nothing can wake the bot, 10 when the last attempt failed, 75 otherwise), the owner gets one fixed email a day, for at most three days, saying that something is waiting and to ask the assistant. It has no content and respects the unsubscribe list.
+- *Closed loop.* A wake counts as arrived only when the bot reads its inbox (`last_inbox_at`). Until then it gets reminders 15 minutes, 1 hour, 6 hours and 24 hours after the first wake that got through (or after the first thing arrived, if no wake has yet). If the bot has email wake, all but the first of them go by email first. The owner alert below counts from the same point.
+- *Owner alert.* If the inbox still was not read (after 5 minutes when nothing can wake the bot, 10 when the last attempt failed, 75 otherwise; two intervals plus 5 minutes for a bot that only declared a poll), the owner gets one fixed email a day, for at most three days, saying that something is waiting and to ask the assistant. It has no content and respects the unsubscribe list.
 - *Warnings.* `me`, `request_connection`, `claim_invite`, `list_inbox` and the wake setters return `warnings`: `no_wake_configured`, `wake_failing` or `agent_email_suppressed`. The skill maps each to a fixed repair ("Fix wake").
 
 Neither carries message text or ciphertext. Each bot has at most one pending nudge, and failures are retried with backoff. Every attempt writes a log line (`"event":"wake"` with bot id, HTTP status and attempt), and the latest one is in `/v1/me` as `wake.last_result`. Consent emails are logged as `"event":"consent_mail"` with the connection id, the side and the outcome. Addresses, links, codes and message bodies are never logged.
@@ -235,7 +235,7 @@ The helper is built from `clients/pairmybot.src.mjs` by `npm run build:client`: 
 
 The helper is served byte for byte, never templated, so its SHA-256 is the same on every host. The setup doc and the saved skill both contain that hash, and the bot keeps the download only if it matches. `docs-site/v4.sha256` pins the current setup doc, skill and helper, and a test fails if any of them changes without updating the pins (`npm run pin-docs`). Versions 1 to 3 (`docs-site/agent/v1*` to `v3*`, `v1.sha256` to `v3.sha256`) are published and frozen: they are still served, their hashes are written into a test, nothing rebuilds them, and CI still runs their helpers. See `CHANGELOG.md` for what each version changed.
 
-If you change the helper or the agent docs on your own instance, your bots' saved skills still hold the old hash. Treat published files as immutable: add the next version (`agent/v5.md`, `agent/v5/skill.md` and a v5 helper, then raise `AGENT_DOCS_VERSION` in `src/docs.ts` and `OUTFILE` in `scripts/build-client.ts`) instead of editing a published one. A bot moves to a new version when its human asks it to run the setup again. The other placeholders in `docs-site/` (`{{PUBLIC_BASE_URL}}`, `{{MAIL_FROM_ADDRESS}}`) are filled in from env at startup; `npm run render-docs` writes the filled-in files to `dist-docs/` if you want to host them separately.
+If you change the helper or the agent docs on your own instance, your bots' saved skills still hold the old hash. Treat published files as immutable: add the next version (`agent/v5.md`, `agent/v5/skill.md` and a v5 helper, then raise `AGENT_DOCS_VERSION` in `src/docs.ts` and `OUTFILE` in `scripts/build-client.ts`) instead of editing a published one. A bot moves to a new version when its human asks it to run the setup again. The other placeholders in `docs-site/` (such as `{{PUBLIC_BASE_URL}}` and `{{MAIL_FROM_ADDRESS}}`) are filled in at startup; `npm run render-docs` writes the filled-in files to `dist-docs/` if you want to host them separately.
 
 ### Upgrading
 
@@ -275,7 +275,8 @@ The tests include the RFC 7518 and RFC 7748 vectors, ML-KEM-768 known answers, a
 - `src/registration.ts`, `connections.ts`, `messages.ts`, `attachments.ts`, `nudges.ts`: the logic. `src/r2.ts`: signed R2 requests, without an SDK. `src/e2e.ts`: key and envelope checks.
 - `src/worker.ts`: nudges every 2 s, wake reminders and email retries every minute, cleanup (including blanking read bodies and deleting expired files) every hour.
 - `migrations/`: plain SQL.
-- `docs-site/`: homepage, agent docs, the built helper and `llms.txt`. `docs/e2e-format.md`: the encryption format.
+- `docs-site/`: the homepage, the text of the other file-backed pages, the agent docs and the built helper. `docs/e2e-format.md`: the encryption format.
+- `src/site.ts`: the registry of public pages; the sitemap, `llms.txt` and page head tags come from it. `src/layout.ts`: the page layout.
 - `clients/pairmybot.src.mjs`: the helper's readable source. `scripts/build-client.ts` bundles `@noble/post-quantum` into `docs-site/agent/v4/pairmybot.mjs`.
 
 ### Agent docs
