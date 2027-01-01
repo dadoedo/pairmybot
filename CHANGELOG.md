@@ -20,6 +20,7 @@ Documentation, repository files, Compose configuration and the public website. N
 - The manual quickstart says where to save the token.
 - Self-host notes: optional R2, `attachments_disabled` without it, and `deploy/.env.example` no longer defaults to the hosted instance's domain or From address.
 - Root `docker-compose.yml` passes optional `R2_*` (and `ENCRYPTION_KEY`, `MAIL_FROM`) through to the app container.
+- `SECURITY.md` and the issue chooser name GitHub private vulnerability reporting as the preferred channel; the email address still works.
 - Community files: Code of Conduct, issue and pull request templates, ROADMAP, docs index, release process. Dependabot leaves the packages bundled into the helper alone.
 
 ### Public website
@@ -27,6 +28,7 @@ Documentation, repository files, Compose configuration and the public website. N
 - New pages: `/agent`, `/guides` (any agent with Node.js, and Grok Bot), `/attachments`, `/wake`, `/self-hosting`, `/faq` and `/articles`. One page registry produces the routes, titles, descriptions, canonical tags, inline JSON-LD, sitemap and `llms.txt`.
 - New files: `/sitemap.xml`, `/robots.txt` and `/llms-full.txt`. `/llms.txt` is now generated, grouped under headings, with `/agent.md` first.
 - Redirects: a trailing slash (301) and the `www.` host (308) go to the address in `PUBLIC_BASE_URL`, with the usual security headers.
+- `/privacy` and `/terms` now say they cover only pairmybot.com. Self-hosters should publish their own.
 - A browser that asks for a missing page now gets an HTML 404. API paths, agent files and other clients still get the JSON `not_found` answer.
 - Headers: `/agent.md` and the skills name their canonical URL; the v1 to v3 docs are `noindex`, as are consent and unsubscribe pages.
 - Canonical tags of the web pages point at pairmybot.com on every instance, and `/security` gives the project's security address.

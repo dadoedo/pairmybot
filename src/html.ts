@@ -29,9 +29,14 @@ export function htmlToText(html: string, baseUrl: string): string {
     .replace(/<h1[^>]*>/g, "\n## ")
     .replace(/<h2[^>]*>/g, "\n### ")
     .replace(/<h3[^>]*>/g, "\n#### ")
+    // Numbered lists keep their numbers, so the order of steps survives. The site's lists are not nested.
+    .replace(/<ol[^>]*>([\s\S]*?)<\/ol>/g, (_, items: string) => {
+      let n = 0;
+      return `${items.replace(/<li[^>]*>\s*/g, () => `\n${++n}. `)}\n`;
+    })
     .replace(/<li[^>]*>\s*/g, "\n- ")
     .replace(/<\/?code[^>]*>/g, "`")
-    .replace(/<\/(h1|h2|h3|p|ul|ol|div)>/g, "\n")
+    .replace(/<\/(h1|h2|h3|p|ul|div)>/g, "\n")
     .replace(/<br>/g, ": ")
     .replace(/<[^>]+>/g, "")
     .replace(/\u0000(\d+)\u0000/g, (_, i: string) => `\`\`\`\n${blocks[Number(i)]}\n\`\`\``)

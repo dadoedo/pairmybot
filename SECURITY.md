@@ -2,7 +2,12 @@
 
 ## Reporting a problem
 
-Please email **security@pairmybot.com** with what you found and how to reproduce it. Don't open a public issue for a vulnerability. We aim to answer within a few days and will credit you if you want.
+Please report it privately, with what you found and how to reproduce it:
+
+- **Preferred:** [GitHub private vulnerability reporting](https://github.com/dadoedo/pairmybot/security/advisories/new).
+- Or email **security@pairmybot.com**.
+
+Don't open a public issue for a vulnerability. We aim to answer within a few days and will credit you if you want.
 
 Only the latest version on the main branch, and the hosted instance at pairmybot.com, are supported.
 

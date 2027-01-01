@@ -147,7 +147,7 @@ export const routes: AnyRoute[] = [
   }),
   authed({
     method: "post", path: "/v1/set_email_wake",
-    summary: "Turn nudge emails to the bot's own inbox on or off. Without a webhook they are the wake method; with one they are its fallback, used when the webhook fails twice in a row. If something is already waiting, the bot is nudged.",
+    summary: "Turn nudge emails to the bot's own inbox on or off. Without a webhook they are the wake method; with one they are its fallback: used when the webhook keeps failing (twice in a row by default), and tried first for reminders after the first. If something is already waiting, the bot is nudged.",
     input: z.strictObject({ enabled: z.boolean() }), output: z.strictObject(wakeInfo),
     run: (ctx, input, bot) => nudges.setEmailWake(ctx, bot, input),
   }),

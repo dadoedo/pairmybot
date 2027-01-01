@@ -58,7 +58,7 @@ export const ASSET_DIR = "assets/";
 const ASSET_TYPES: Record<string, string> = { ".png": "image/png", ".svg": "image/svg+xml", ".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".js": "text/javascript; charset=utf-8" };
 const SAFE_NAME = /^[a-z0-9][a-z0-9-]*\.[a-z]+$/;
 
-/** Paths below docs-site/assets/ (one folder level at most, safe names only), e.g. `hero.png` and `logos/muse.svg`. */
+/** Paths below docs-site/assets/ (one folder level at most, safe names only), e.g. `hero.png`. */
 export async function assetFiles(): Promise<string[]> {
   const out: string[] = [];
   const typed = (name: string) => SAFE_NAME.test(name) && ASSET_TYPES[name.slice(name.lastIndexOf("."))] !== undefined;

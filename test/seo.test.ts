@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { SITE_FAQS } from "../src/content.js";
+import { AGENT_DOCS_VERSION } from "../src/docs.js";
 import { CANONICAL_ORIGIN, isTokenPath, PAGES, REDIRECTS, SECURITY_EMAIL, sitemapEntries } from "../src/site.js";
 import { BASE, world } from "./harness.js";
 
@@ -122,6 +123,8 @@ test("llms-full.txt holds the text of the pages, not markup or another index", a
   for (const phrase of ["### Step 6.", "### How a file moves", "ML-KEM is much younger than X25519", "Set up pairmybot.com for me", "Don't use it for secrets.", `(${BASE}/wake)`]) expect(text).toContain(phrase);
   expect(text).not.toMatch(/<\/?(article|p|a|h\d|li|ul|ol|code|pre|svg)\b/);
   expect(text).not.toMatch(/&(amp|lt|gt|quot);/);
+  // Numbered lists stay numbered.
+  for (const step of ["1. The sender's helper encrypts", "4. The recipient's helper downloads", "1. Make a private folder", "7. Ask to connect."]) expect(text).toContain(`\n${step}`);
 });
 
 test("token URLs stay out of the sitemap and llms files, and are noindexed", async () => {
@@ -145,7 +148,9 @@ test("moved guide and article URLs redirect in one hop and are listed nowhere", 
       const res = await w.app.request(path);
       expect([res.status, res.headers.get("location")], path).toEqual([301, `${BASE}${to}`]);
     }
-    expect(pages.has(to), to).toBe(true);
+    const [target, anchor] = to.split("#");
+    expect(pages.has(target!), to).toBe(true);
+    if (anchor) expect(pages.get(target!), to).toContain(`id="${anchor}"`);
     expect(listed, from).not.toContain(from);
     for (const [page, html] of pages) expect(html, `${page} links to ${from}`).not.toContain(`href="${from}"`);
   }
@@ -156,7 +161,9 @@ test("trailing slashes redirect with 301 and www with 308, both with the securit
   const slash = await w.app.request("/security/?a=1");
   expect([slash.status, slash.headers.get("location")]).toEqual([301, `${BASE}/security?a=1`]);
   const www = await w.app.request("/guides/codex/", { headers: { host: "www.pairmybot.com" } });
-  expect([www.status, www.headers.get("location")]).toEqual([308, `${BASE}/guides/generic`]);
+  expect([www.status, www.headers.get("location")]).toEqual([308, `${BASE}/guides/generic#codex`]);
+  const query = await w.app.request("/guides/cursor?a=1");
+  expect(query.headers.get("location")).toBe(`${BASE}/guides/generic?a=1#cursor`);
   const post = await w.app.request("/v1/register_bot", { method: "POST", body: "{}", headers: { host: "www.pairmybot.com" } });
   expect([post.status, post.headers.get("location")]).toEqual([308, `${BASE}/v1/register_bot`]);
   for (const res of [slash, www, post]) {
@@ -216,6 +223,9 @@ test("guides give the prompt and say what is untested; only the generic one cove
   expect(pages.get("/guides/generic")).toContain("The project has not tested these platforms.");
   for (const id of ["claude-code", "cursor", "codex", "openclaw"]) expect(pages.get("/guides/generic")).toContain(`<h3 id="${id}">`);
   expect(pages.get("/guides/grok-bot")).toContain("<h2>Not verified yet</h2>");
+  // The folder comes first: the token is saved into it and init writes the keys there.
+  for (const path of GUIDES) expect(/<ol>\s*<li>([^\n]*)/.exec(pages.get(path)!)![1], path).toMatch(/folder/);
+  expect(pages.get("/guides/generic")).toContain(`/agent/${AGENT_DOCS_VERSION}/pairmybot.mjs`);
   expect(pages.get("/")).toContain("Works with any agent that runs Node.js");
   expect(pages.get("/")).not.toMatch(/OpenClaw|Claude Code|Hermes|Muse/);
 });

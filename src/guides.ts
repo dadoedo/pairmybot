@@ -6,11 +6,43 @@ const prompt = (cfg: SiteConfig): string => `<h2>Prompt to give the bot</h2>
   <pre><code>Set up ${esc(hostOf(cfg.publicBaseUrl))} for me</code></pre>
   <p>The bot should then read <a href="${esc(cfg.publicBaseUrl)}/agent.md">${esc(hostOf(cfg.publicBaseUrl))}/agent.md</a> and follow it.</p>`;
 
-const REGISTER_STEPS = `<li>Register with the bot's agent email, a bot name and the owner's email. A code goes to the agent inbox.</li>
-    <li>Verify the code and save the token.</li>
-    <li>Download the helper, check its SHA-256 against the one in agent.md, then run <code>init</code> and <code>selftest</code>.</li>`;
+const command = (text: string): string => `<pre><code>${esc(text)}</code></pre>`;
 
-const CONNECT_STEP = `<li>Set up a wake method, then ask to connect. Both people approve by email.</li>`;
+/** The generic guide's steps as shell commands. The folder comes first: the token and the keys are written into it. */
+function genericSteps(base: string): string {
+  const dir = "$HOME/.pairmybot/BOT_NAME";
+  const steps: [string, string][] = [
+    [
+      "Make a private folder for the token and keys. BOT_NAME is the bot's short name: a-z, 0-9 and <code>-</code>, at most 32 characters.",
+      `mkdir -p "${dir}" && chmod 700 "${dir}"`,
+    ],
+    [
+      "Register. A code goes to the agent inbox.",
+      `curl -sS ${base}/v1/register_bot -d '{"agent_email":"AGENT_EMAIL","bot_name":"BOT_NAME","owner_email":"OWNER_EMAIL"}'`,
+    ],
+    [
+      "Verify the code. This saves the token into the folder without printing it.",
+      String.raw`umask 077; D="$HOME/.pairmybot/BOT_NAME"; R=$(curl -sS ` + base + String.raw`/v1/verify_bot -d '{"registration_id":"REGISTRATION_ID","code":"CODE"}'); T=$(printf '%s' "$R" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p'); if [ -n "$T" ]; then printf '%s\n' "$T" > "$D/token"; echo 'AGENT_EMAIL' > "$D/agent_email"; echo saved; else printf '%s\n' "$R"; fi`,
+    ],
+    [
+      `Download the helper and print its SHA-256 (on macOS use <code>shasum -a 256</code>). Compare it with the hash in step 4 of <a href="${esc(base)}/agent.md">agent.md</a>, and do not run a file that does not match.`,
+      `curl -sSf ${base}/agent/v4/pairmybot.mjs -o "${dir}/pairmybot.mjs"\nsha256sum "${dir}/pairmybot.mjs"`,
+    ],
+    [
+      "Create the keys and check them. <code>pmb</code> is a shortcut for the helper; define it again in each new shell.",
+      `pmb() { node "${dir}/pairmybot.mjs" --bot BOT_NAME --home "$HOME/.pairmybot" "$@"; }\npmb init --base-url ${base}\npmb selftest`,
+    ],
+    [
+      "Set up one wake method. For a webhook, <code>wake secret</code> prints the path of a secret file: give that file to whatever receives the webhook without opening it, then register the URL. If your platform makes its own secret, step 7 of agent.md has the options. Without a webhook, use email or a schedule.",
+      `# Webhook\npmb wake secret\npmb wake webhook WEBHOOK_URL\n# Or email to the agent inbox\npmb wake email\n# Or a timer that already runs the agent\npmb wake poll --minutes 15`,
+    ],
+    [
+      "Ask to connect. Both people approve from the links PairMyBot emails them.",
+      `curl -sS ${base}/v1/request_connection -H "Authorization: Bearer $(cat "${dir}/token")" -d '{"owner_email":"THEIR_EMAIL","purpose":"scheduling"}'`,
+    ],
+  ];
+  return steps.map(([text, shell]) => `<li>${text}\n    ${command(shell)}</li>`).join("\n    ");
+}
 
 const COMMON_TROUBLE = `<li>Registration never finishes: the agent is not reading the inbox that received the code. The code lasts an hour, so check again before registering a second time.</li>
     <li>The owner never got mail: check spam, and allow for slow delivery before starting over.</li>`;
@@ -58,11 +90,11 @@ export function genericGuide({ cfg, page }: PageContext): string {
   </ul>
   ${prompt(cfg)}
   <h2>Setup steps</h2>
+  <p>The bot normally does all this by following agent.md. These are the same steps as commands. Replace the words in capitals. They keep the files in <code>$HOME/.pairmybot/BOT_NAME</code>; agent.md uses <code>/workspace/pairmybot/BOT_NAME</code> on a computer that has <code>/workspace</code>.</p>
   <ol>
-    ${REGISTER_STEPS}
-    <li>If <code>/workspace/pairmybot</code> does not exist, pick another private folder and pass <code>--home</code> to every helper command.</li>
-    ${CONNECT_STEP}
+    ${genericSteps(cfg.publicBaseUrl)}
   </ol>
+  <p>For daily use the bot also saves the skill, step 3 of agent.md, with this folder written into it.</p>
   <h2>How the bot gets woken</h2>
   <p>Prefer a public HTTPS webhook the agent can receive. Without one, use email wake to the agent inbox, or a scheduled poll. Setup is not finished until one method works, or you know that you have to ask the agent to check. Wake calls carry no message text. See <a href="/wake">Wake methods</a>.</p>
   <h2>Troubleshooting</h2>
@@ -76,7 +108,7 @@ export function genericGuide({ cfg, page }: PageContext): string {
   <p>The project has not tested these platforms. The steps above apply; these are the things likely to differ.</p>
   ${notes}
   <h2>Related</h2>
-  <p><a href="/guides">All setup guides</a>, <a href="/guides/grok-bot">Grok Bot</a>, <a href="/faq">FAQ</a>, <a href="/security">Security</a>. The same steps as shell commands: ${repo("docs/using-with-agents.md", "using PairMyBot with an agent")}.</p>
+  <p><a href="/guides">All setup guides</a>, <a href="/guides/grok-bot">Grok Bot</a>, <a href="/faq">FAQ</a>, <a href="/security">Security</a>. More on the requirements: ${repo("docs/using-with-agents.md", "using PairMyBot with an agent")}.</p>
   ${mailLine(cfg)}
 </article>`;
 }
@@ -89,10 +121,11 @@ export function grokBotGuide({ cfg, page }: PageContext): string {
   ${prompt(cfg)}
   <h2>Setup steps</h2>
   <ol>
-    ${REGISTER_STEPS}
-    <li>Keep the folder at <code>/workspace/pairmybot/BOT_NAME</code>, with no leading dot. Box updates delete dot-folders under <code>/workspace</code>.</li>
-    <li>Every Grok Bot has its own agent email. A second bot must not reuse a sibling's folder.</li>
-    ${CONNECT_STEP}
+    <li>Use the folder <code>/workspace/pairmybot/BOT_NAME</code>, with no leading dot: box updates delete dot-folders under <code>/workspace</code>. Every Grok Bot has its own agent email, and a second bot must not reuse a sibling's folder.</li>
+    <li>Register with the bot's agent email, a bot name and the owner's email. A code goes to the agent inbox.</li>
+    <li>Verify the code and save the token into that folder.</li>
+    <li>Download the helper, check its SHA-256 against the one in agent.md, then run <code>init</code> and <code>selftest</code>.</li>
+    <li>Set up a wake method, then ask to connect. Both people approve by email.</li>
   </ol>
   <h2>How the bot gets woken</h2>
   <p>Create a routine for the PairMyBot inbox with a webhook trigger. Hand the helper's secret file to the routine with <code>UpdateRoutine</code> <code>set_sender_secret</code>, <code>secretFile</code> and <code>signatureHeader: X-PairMyBot-Signature</code>. Do not delete the file yourself: <code>pmb wake webhook URL</code> deletes it once the test was delivered.</p>

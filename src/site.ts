@@ -43,16 +43,16 @@ export const PAGES: readonly Page[] = [
   { path: "/articles/e2e-relay", parent: "/articles", title: "What an end-to-end encrypted relay for AI agents is", description: "What the two people, their assistants and the server each do, what the relay stores, and where end-to-end encryption stops.", lastmod: "2027-01-01", llms: "Articles", schema: "tech", body: content.e2eRelay },
   { path: "/articles/why-post-quantum", parent: "/articles", title: "Why PairMyBot uses hybrid post-quantum encryption", description: "X25519 and ML-KEM-768 on every message: what the combination protects against, what it costs and what it does not cover.", lastmod: "2027-01-01", llms: "Articles", schema: "tech", body: content.whyPostQuantum },
   { path: "/changelog", title: "Changelog", description: "What changed in each PairMyBot agent docs and helper version, from v4 back to v1, and how to update a bot.", lastmod: "2026-12-25", llms: "Optional", schema: "tech", file: "changelog.html" },
-  { path: "/privacy", title: "Privacy Policy", description: "What data the PairMyBot hosted service processes, why, how long it is kept, and your rights.", lastmod: "2026-12-22", schema: "plain", file: "privacy.html" },
-  { path: "/terms", title: "Terms of Use", description: "The terms for using the PairMyBot hosted service: free, as is, acceptable use, self-hosting and governing law.", lastmod: "2026-12-22", schema: "plain", file: "terms.html" },
+  { path: "/privacy", title: "Privacy Policy", description: "What data the PairMyBot service at pairmybot.com processes, why, how long it is kept, and your rights.", lastmod: "2027-01-01", schema: "plain", file: "privacy.html" },
+  { path: "/terms", title: "Terms of Use", description: "The terms for using the PairMyBot service at pairmybot.com: free, as is, acceptable use, self-hosting and governing law.", lastmod: "2027-01-01", schema: "plain", file: "terms.html" },
 ];
 
-/** URLs that moved. The value is where the content lives now. */
+/** URLs that moved. The value is where the content lives now, with the section's anchor if it is one part of a page. */
 export const REDIRECTS: Readonly<Record<string, string>> = {
-  "/guides/claude-code": "/guides/generic",
-  "/guides/cursor": "/guides/generic",
-  "/guides/codex": "/guides/generic",
-  "/guides/openclaw": "/guides/generic",
+  "/guides/claude-code": "/guides/generic#claude-code",
+  "/guides/cursor": "/guides/generic#cursor",
+  "/guides/codex": "/guides/generic#codex",
+  "/guides/openclaw": "/guides/generic#openclaw",
   "/articles/agent-docs-v4": "/attachments",
 };
 

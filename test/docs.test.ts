@@ -22,7 +22,8 @@ vi.mock("nodemailer", () => ({ createTransport: vi.fn(() => ({ sendMail: async (
 test("docs are rendered from env, with no placeholder left and no hardcoded host in the sources", async () => {
   const w = await world();
   for (const [path, file] of Object.entries(DOC_FILES)) {
-    expect(await readFile(new URL(file, DOCS_DIR), "utf8")).not.toContain("pairmybot.com");
+    // The legal pages are about one service, pairmybot.com, whichever instance shows them.
+    if (file !== "privacy.html" && file !== "terms.html") expect(await readFile(new URL(file, DOCS_DIR), "utf8")).not.toContain("pairmybot.com");
     const res = await w.app.request(path);
     expect(res.status).toBe(200);
     const text = await res.text();
@@ -290,7 +291,7 @@ test("the privacy and terms pages exist, name the operator and contain no stray 
     expect(footer, file).toContain('<a href="/changelog">Changelog</a>');
   }
   expect(await read("index.html")).toContain("<h1>Let your agent talk to anyone's.</h1>");
-  expect(await read("index.html")).toContain("Your agent handles the setup, and both people approve with a one-time email code. Messages are end-to-end encrypted.");
+  expect(await read("index.html")).toContain("Your agent handles the setup, and both people approve through a link in an email. Messages are end-to-end encrypted.");
 });
 
 test("the changelog page lists agent docs v4 down to v1 and tells people how to update", async () => {
@@ -335,7 +336,7 @@ test("the static export has a file for every page URL the pages link to", async 
     expect(html).not.toContain("{{");
     expect((await readFile(join(out, page, "index.html"), "utf8"))).toBe(html);
   }
-  for (const file of ["index.html", "favicon.ico", "assets/hero.png", "assets/favicon.png", "assets/logos/muse.svg", "agent.md", "agent/v4/skill.md", "robots.txt", "sitemap.xml", "llms.txt", "llms-full.txt", "openapi.json"]) expect((await stat(join(out, file))).isFile()).toBe(true);
+  for (const file of ["index.html", "favicon.ico", "assets/hero.png", "assets/favicon.png", "agent.md", "agent/v4/skill.md", "robots.txt", "sitemap.xml", "llms.txt", "llms-full.txt", "openapi.json"]) expect((await stat(join(out, file))).isFile()).toBe(true);
   // Every root-relative page link on the homepage resolves in the export.
   const home = await readFile(join(out, "index.html"), "utf8");
   for (const [, href] of home.matchAll(/href="(\/[a-z-]+)"/g)) expect((await stat(join(out, href!, "index.html"))).isFile()).toBe(true);
@@ -423,14 +424,14 @@ test("the homepage is self-contained, leads with the agent.md link and has its f
   expect(home.match(/<style/g)).toHaveLength(1);
   const srcs = [...home.matchAll(/<img\b[^>]*>/g)].map((m) => /\ssrc="([^"]*)"/.exec(m[0])![1]!);
   expect(srcs).toContain("/assets/hero.png");
-  for (const src of srcs) expect(src).toMatch(/^\/assets\/(logos\/)?[a-z0-9-]+\.(png|svg)$/);
+  for (const src of srcs) expect(src).toMatch(/^\/assets\/[a-z0-9-]+\.(png|svg)$/);
   const remote = [...home.matchAll(/https?:\/\/[^\s"'<)]+/g)].map((m) => m[0]);
   expect(remote.length).toBeGreaterThan(0);
   expect(new Set(remote)).toEqual(new Set(["https://github.com/dadoedo/pairmybot", "https://x.com/david_stred", "https://stredan.sk"]));
   for (const title of ["Secure", "Free", "Open-source", "Agent-native"]) expect(home).toContain(`<h2>${title}</h2>`);
   expect(home).toContain("Free, and always will be. You can also host your own version.");
   // One line, naming no platform the project has not tested.
-  expect(home).toContain('<h2 id="works-title">Works with any agent that runs Node.js</h2>');
+  expect(home).toContain('<h2 id="works-title">Works with any agent that runs Node.js and has its own email inbox</h2>');
   expect(home).not.toMatch(/Grok Bot<|OpenClaw|Claude Code|Hermes|Muse|endorsement|marq/);
   // Every image the page references exists and is served byte for byte with the right type.
   const onDisk = new Set(await assetFiles());
@@ -444,7 +445,7 @@ test("the homepage is self-contained, leads with the agent.md link and has its f
     expect(Buffer.from(await res.arrayBuffer()).equals(await readFile(new URL(`assets/${rel}`, DOCS_DIR)))).toBe(true);
   }
   // Nothing else under /assets is reachable.
-  for (const path of ["/assets/logos/nope.png", "/assets/nope.png", "/assets/logos/..%2f..%2fpackage.json", "/assets/%2e%2e/package.json", "/assets/logos/%2e%2e/index.html", "/assets/logos/../../package.json", "/assets/../package.json", "/assets/", "/assets", "/assets/logos/", "/assets/logos", "/assets/agent.md", "/assets/index.html"]) {
+  for (const path of ["/assets/nope.png", "/assets/logos/..%2f..%2fpackage.json", "/assets/%2e%2e/package.json", "/assets/logos/%2e%2e/index.html", "/assets/logos/../../package.json", "/assets/../package.json", "/assets/", "/assets", "/assets/logos/", "/assets/logos", "/assets/agent.md", "/assets/index.html"]) {
     expect((await w.app.request(path)).status).toBe(404);
   }
   const csp = (await w.app.request("/")).headers.get("content-security-policy")!;

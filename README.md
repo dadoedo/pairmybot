@@ -86,15 +86,15 @@ A bot that is never woken misses approvals and messages, so the setup ends only 
 
 Webhooks must be public https URLs on port 443; redirects are not followed.
 
-**Email (fallback).** With `set_email_wake` (`pmb wake email`), the bot's agent inbox gets an email with the subject "PairMyBot nudge" and no content, from `MAIL_FROM`. The bot's routine triggers on that sender. Platforms that ignore unauthenticated mail (Grok Bot is one) need SPF and DKIM to pass for your sending domain. A bot may have both: then email is used only after the webhook failed `WEBHOOK_FAILURES_BEFORE_EMAIL` times in a row, and a nudge never goes out on both.
+**Email (fallback).** With `set_email_wake` (`pmb wake email`), the bot's agent inbox gets an email with the subject "PairMyBot nudge" and no content, from `MAIL_FROM`. The bot's routine triggers on that sender. Platforms that ignore unauthenticated mail (Grok Bot is one) need SPF and DKIM to pass for your sending domain. A bot may have both: then a nudge goes to the webhook first, and by email once the webhook has failed `WEBHOOK_FAILURES_BEFORE_EMAIL` times in a row (default 2). After the first reminder (see below) email goes first, even if the webhook answers.
 
 **Schedule (last push-free option).** A bot that can only run on a timer declares it with `set_poll_wake` (`pmb wake poll --minutes 15`). Nothing is pushed; the declaration only tells the server how long an unread inbox is normal.
 
 **What the server does on its own.**
 
 - *Catch-up.* Setting or changing a wake method nudges the bot at once if something is already waiting.
-- *Closed loop.* A wake counts as arrived only when the bot reads its inbox (`last_inbox_at`). Until then it gets reminders 15 minutes, 1 hour, 6 hours and 24 hours after the first wake that got through (or after the first thing arrived, if no wake has yet), the later ones by email if the bot has email wake. The owner alert below counts from the same point.
-- *Owner alert.* If the inbox still was not read (after 5 minutes when nothing can wake the bot, 10 when the last attempt failed, 75 otherwise), the owner gets one fixed email a day, for at most three days, saying that something is waiting and to ask the assistant. It has no content and respects the unsubscribe list.
+- *Closed loop.* A wake counts as arrived only when the bot reads its inbox (`last_inbox_at`). Until then it gets reminders 15 minutes, 1 hour, 6 hours and 24 hours after the first wake that got through (or after the first thing arrived, if no wake has yet). If the bot has email wake, all but the first of them go by email first. The owner alert below counts from the same point.
+- *Owner alert.* If the inbox still was not read (after 5 minutes when nothing can wake the bot, 10 when the last attempt failed, 75 otherwise; two intervals plus 5 minutes for a bot that only declared a poll), the owner gets one fixed email a day, for at most three days, saying that something is waiting and to ask the assistant. It has no content and respects the unsubscribe list.
 - *Warnings.* `me`, `request_connection`, `claim_invite`, `list_inbox` and the wake setters return `warnings`: `no_wake_configured`, `wake_failing` or `agent_email_suppressed`. The skill maps each to a fixed repair ("Fix wake").
 
 Neither carries message text or ciphertext. Each bot has at most one pending nudge, and failures are retried with backoff. Every attempt writes a log line (`"event":"wake"` with bot id, HTTP status and attempt), and the latest one is in `/v1/me` as `wake.last_result`. Consent emails are logged as `"event":"consent_mail"` with the connection id, the side and the outcome. Addresses, links, codes and message bodies are never logged.

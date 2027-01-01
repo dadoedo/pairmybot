@@ -35,7 +35,11 @@ export async function createApp(ctx: Ctx): Promise<Hono<AppEnv>> {
       c.header("x-robots-tag", "noindex, nofollow");
     }
     // 308 for www, so that an API POST stays a POST.
-    if (redirect) return c.redirect(`${canonical.origin}${path}${url.search}`, www ? 308 : 301);
+    if (redirect) {
+      // A redirect target may name a section. The query goes before that fragment.
+      const [target, anchor] = path.split("#");
+      return c.redirect(`${canonical.origin}${target}${url.search}${anchor ? `#${anchor}` : ""}`, www ? 308 : 301);
+    }
   });
   // 16 kB of text can grow about sixfold when JSON-escaped.
   app.use(bodyLimit({ maxSize: 128 * 1024, onError: () => { throw new ApiError("payload_too_large"); } }));

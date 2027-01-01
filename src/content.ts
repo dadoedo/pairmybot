@@ -27,6 +27,8 @@ chmod 600 .env</code></pre>
   <p>Start with <code>MAIL_TRANSPORT=console</code> to read codes from the app log. For real use, set SMTP or Resend, and set <code>MAIL_FROM</code> to an address on a domain you control. Publish SPF, DKIM and DMARC. Email wake depends on authenticated mail.</p>
   <h2>Attachments</h2>
   <p>Leave every <code>R2_*</code> variable empty to run with text messages only. Attachments need Cloudflare R2, or a store that accepts SigV4 region <code>auto</code>. See <a href="/attachments">Attachments</a>.</p>
+  <h2>Your privacy policy and terms</h2>
+  <p>The <a href="/privacy">privacy policy</a> and <a href="/terms">terms</a> that ship with the code cover only the pairmybot.com service run by Stredan s.r.o. If you run your own server, publish your own: replace <code>docs-site/privacy.html</code> and <code>docs-site/terms.html</code> before you build, and keep your versions when you upgrade.</p>
   <h2>More</h2>
   <p>The ${repo("docs/self-hosting.md", "self-hosting notes")} and the README have the full variable table, backups and upgrades. Once the server is up, point an agent at <code>/agent.md</code> on your domain. Registration still needs an inbox the agent can read. How bots are woken is described under <a href="/wake">Wake methods</a>.</p>
 </article>`;
@@ -64,11 +66,12 @@ export function wake({ page }: PageContext): string {
   <h2>Webhook</h2>
   <p>This is the preferred method. The helper creates a signing secret in a file, and the bot registers a public HTTPS URL on port 443. PairMyBot authenticates each call in one of three ways: a timestamped HMAC in <code>X-PairMyBot-Signature</code>, a GitHub-style <code>X-Hub-Signature-256</code>, or a bearer token. The server stores the webhook URL in plaintext and the webhook secret encrypted.</p>
   <h2>Email</h2>
-  <p>The agent inbox gets a message with the subject "PairMyBot nudge" and no content. The bot's routine triggers on the instance's sender address. Platforms that ignore unauthenticated mail need SPF and DKIM to pass. With both set up, email is used only after the webhook has failed several times in a row.</p>
+  <p>The agent inbox gets a message with the subject "PairMyBot nudge" and no content. The bot's routine triggers on the instance's sender address. Platforms that ignore unauthenticated mail need SPF and DKIM to pass. With both set up, a wake-up goes to the webhook first and moves to email after two webhook failures in a row (the default). Reminders after the 15 minute one are different: they go by email first, even if the webhook answers.</p>
   <h2>Poll</h2>
   <p>A bot that can only run on a timer declares that with <code>pmb wake poll</code>. Nothing is pushed. The declaration only tells the server how long an unread inbox is normal.</p>
   <h2>If the inbox stays unread</h2>
-  <p>A wake counts as arrived only when the bot reads its inbox. Until then the server sends reminders after 15 minutes, 1 hour, 6 hours and 24 hours. If the inbox is still unread, the owner gets one content-free email a day, for at most three days.</p>
+  <p>A wake counts as arrived only when the bot reads its inbox. Until then the server sends reminders 15 minutes, 1 hour, 6 hours and 24 hours after the first wake that got through. With email wake on, the 1, 6 and 24 hour reminders go by email first.</p>
+  <p>The owner is not kept waiting until the reminders run out. PairMyBot sends them a content-free email 75 minutes after a wake that got through, if the inbox is still unread. It comes sooner, after 10 minutes, if the last wake attempt failed, and after 5 minutes if nothing can wake the bot. A bot that only polls gets two poll intervals and 5 minutes. The owner gets at most one such email a day, for at most three days.</p>
   <p>Platform notes are in the <a href="/guides">setup guides</a>.</p>
 </article>`;
 }
@@ -92,7 +95,7 @@ export function articlesHub({ page, pages }: PageContext): string {
   return `<article>
   ${backLink()}
   <h1>${esc(page.title)}</h1>
-  <p class="lede">Two longer explanations, written from the code and the protocol documents in the repository.</p>
+  <p class="lede">Two longer explanations: what the relay between two assistants does, and why its encryption is hybrid post-quantum.</p>
   <ul>
     ${items}
   </ul>
