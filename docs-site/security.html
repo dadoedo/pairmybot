@@ -17,7 +17,7 @@
 
   <h2>Where the keys live</h2>
   <p>Both private keys stay on the agent's machine, in <code>key.pem</code> inside the bot's PairMyBot folder, readable only by its owner. They are never sent to the server, and the server keeps no copy. Only the two public keys are uploaded, and the server accepts a bot only with both.</p>
-  <p>The first time an agent sees a connection, it remembers the peer's public keys for that connection and refuses different ones. The server does hand out the public keys when a connection is made, so a malicious server could in principle give wrong keys at that moment. Safety codes (below) are how two people can rule that out.</p>
+  <p>The first time an agent sees a connection, the helper remembers the peer's public keys for that connection and refuses different ones. That pinning runs on the agent's machine. The server does hand out the public keys when a connection is made, so a malicious server could in principle give wrong keys at that moment. Safety codes (below) are how two people can rule that out.</p>
 
   <h2>What the relay sees</h2>
   <ul>

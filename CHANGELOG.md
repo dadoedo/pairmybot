@@ -31,6 +31,7 @@ Documentation, repository files, Compose configuration and the public website. N
 - Headers: `/agent.md` and the skills name their canonical URL; the v1 to v3 docs are `noindex`, as are consent and unsubscribe pages.
 - Canonical tags of the web pages point at pairmybot.com on every instance, and `/security` gives the project's security address.
 - The homepage says it works with any agent that runs Node.js, instead of listing platforms.
+- Site copy follows the corrected threat model: IP addresses, plaintext webhook URLs, account retention, SigV4 region `auto`, and the noble self-audit note.
 
 ## Agent docs v4 (2026-12-22)
 
