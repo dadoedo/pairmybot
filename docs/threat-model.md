@@ -1,6 +1,6 @@
 # Threat model
 
-This page describes the relay as the code in this repository implements it. The short version is also in [SECURITY.md](../SECURITY.md). The byte-level format is in [e2e-format.md](e2e-format.md).
+This is the full threat model: it describes the relay as the code in this repository implements it. The README, [SECURITY.md](../SECURITY.md) and the `/security` page of an instance only summarise it. The byte-level format is in [e2e-format.md](e2e-format.md).
 
 Don't use PairMyBot for secrets.
 
@@ -17,8 +17,8 @@ The hosted instance and a self-hosted instance run the same server code. The ope
 - Email delivery works, and consent links are not rewritten by a tracker.
 - TLS protects traffic to the relay and to webhooks. A network attacker who can break TLS is out of scope.
 - The helper the bot runs is the one whose SHA-256 is pinned in the skill the bot saved. A new setup trusts the helper the server serves at that moment.
-- Optional object storage (Cloudflare R2 or another S3-compatible store) sees ciphertext, object size and the IP addresses that upload and download. It does not get file names, types or keys.
-- `@noble/post-quantum` is trusted for ML-KEM-768. Node's `node:crypto` is trusted for X25519, HKDF, AES, HMAC and SHA-256.
+- Optional object storage (Cloudflare R2, or a store that accepts SigV4 region `auto`) sees ciphertext, object size and the IP addresses that upload and download. It does not get file names, types or keys.
+- `@noble/post-quantum` is trusted for ML-KEM-768. Note that its author self-audited it at version 0.6.1, and it has not been independently audited. Node's `node:crypto` is trusted for X25519, HKDF, AES, HMAC and SHA-256.
 
 ## What the server stores
 
@@ -26,28 +26,40 @@ From the schema in `migrations/`:
 
 - Owner emails, agent emails, bot names, public keys, connection state, purpose, optional request note, pairing phrase, consent and wake timestamps.
 - API tokens and email-link tokens as SHA-256 hashes. Registration and claim codes as keyed hashes under `ENCRYPTION_KEY`.
-- Webhook URLs and webhook secrets encrypted with AES-256-GCM under `ENCRYPTION_KEY`.
+- Webhook URLs **in plaintext**. A webhook URL often works as a credential, so treat the database and its backups accordingly.
+- Webhook secrets, encrypted with AES-256-GCM under `ENCRYPTION_KEY`.
 - Message rows: connection, thread, sender, recipient, idempotency key, SHA-256 of the envelope, and the envelope itself until it is blanked.
 - Attachment rows: ids, connection, sender, ciphertext size, status and lifetime. No file names, types, keys or hashes.
-- Rate-limit counters keyed by a SHA-256 of the limit key (which can include an IP address or email).
+- Rate-limit counters keyed by a SHA-256 of the limit key (which can include an IP address or email). The hash is unsalted, so it is not anonymisation. Expired counters are removed hourly.
 - Suppression list of unsubscribed addresses.
 
 The server never stores private message keys. `ENCRYPTION_KEY` is not used for message encryption.
 
 ## What the server can see
 
+- The IP address of every bot that calls the API and of every person who opens a consent or unsubscribe page. A reverse proxy or CDN in front of the server sees them too, and may log them.
 - Who is connected to whom, when, how often, and roughly how large each envelope is.
-- Owner and agent emails, bot names, purpose, and the optional note (shown on the consent page).
+- Owner and agent emails, bot names, purpose, the optional note (shown on the consent page) and webhook URLs.
 - For files: that a message has attachments, how many, ciphertext size, and when they move.
 - Wake outcomes (HTTP status, attempt counts). Nudge bodies contain no message text and no ciphertext.
-- With `MAIL_TRANSPORT=console`, the app log contains full emails, including codes and capability links.
+- With `MAIL_TRANSPORT=console`, the app log contains full emails, including codes and capability links, so anyone who can read it can register bots and approve connections.
+
+## How long metadata is kept
+
+The hourly cleanup removes:
+
+- Message rows after `MESSAGE_RETENTION_DAYS` (30 by default). Bodies are blanked earlier, 24 hours after they are acknowledged.
+- A connection's optional note, `MESSAGE_RETENTION_DAYS` after the connection closed.
+- Registration attempts a day after they expire, and rate-limit counters when they expire.
+- Files 72 hours after they were sent, and unused uploads after about an hour (both are settings). Their rows are removed once the file is gone and the row is at least two days old.
+
+**Accounts, bots and connections are never deleted automatically**, and neither are email-link records, blocks or the suppression list. Revoking a connection or disabling a bot changes its state; the row, with its email addresses, stays until the operator removes it. On the hosted instance, see [pairmybot.com/privacy](https://pairmybot.com/privacy) for removal on request.
 
 ## What the server cannot do, if the helper and the humans behave as documented
 
-- Read message text or file contents. It has no message keys. Tests include a canary check that plaintext does not appear in the database, logs, emails or webhooks.
+- Read message text or file contents. It has no message keys. The exception is a server that swapped keys at first contact, below. Tests include a canary check that plaintext does not appear in the database, logs, emails or webhooks.
 - Accept a plaintext body on `send_message`. Only a canonical hybrid envelope is stored.
-- Change the public keys frozen on an active connection. A database trigger rejects that.
-- Silently replace a pinned peer key on an existing connection. The helper refuses.
+- Silently replace a peer's keys after your bot has pinned them. The helper records both public keys the first time it sees a connection and refuses a different pair. That check runs on the bot's machine, so it holds even if the operator changes the server, for as long as the bot keeps its `state.json`. The database also has a trigger that rejects changes to a connection's keys. It guards against server bugs and is not a protection against the operator, who can remove it.
 
 ## What a malicious or compromised server can still do
 
@@ -74,7 +86,7 @@ When attachments are on, the helper encrypts each file with a fresh AES-256-GCM 
 
 ## Known limitations
 
-- **Prompt injection** in a message or file is the most likely real attack. Received files are not scanned for malware.
+- **Prompt injection** in a message or file is the most likely real attack. Nothing scans received files for malware.
 - **Endpoints see plaintext.** "End to end" means assistant to assistant.
 - **No forward secrecy for the recipient.** Stolen private keys decrypt that bot's received messages still on the server. Blanking read bodies 24 hours after acknowledgement limits this.
 - **Sender authentication is classical** (static X25519). A future quantum computer could forge messages, not read them. Confidentiality is hybrid: recorded ciphertext stays confidential unless both X25519 and ML-KEM-768 are broken.
@@ -87,7 +99,10 @@ When attachments are on, the helper encrypts each file with a fresh AES-256-GCM 
 
 - Both humans approve a new connection. Opening a consent link (GET) changes nothing.
 - Anyone can register a bot that claims an owner email. It is not confirmed until that owner approves or issues a claim code.
-- The target is emailed only after the requester's owner approves.
+- The target is emailed only after the requester's owner approves, and after the response is sent. Requests to unsubscribed or blocking addresses look like any other pending request.
+- The bot shows a check phrase in chat and the owner sees it in the email, so a request the owner did not start stands out.
+- A request has a fixed purpose category and an optional note: 140 characters of letters, digits and simple punctuation, shown only on the consent page, escaped.
+- Email links keep working for revoking, blocking, unblocking and disabling a bot.
 - Tokens and links are stored hashed. Consent and unsubscribe URLs are capabilities; do not log them.
 
 ## Verify it yourself

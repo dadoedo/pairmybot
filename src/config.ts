@@ -31,7 +31,7 @@ export interface Limits {
   attachmentUnattachedTtlSeconds: number;
 }
 
-/** Cloudflare R2 (or another S3-compatible store) for encrypted attachments. */
+/** Cloudflare R2 (or a store that accepts SigV4 region "auto") for encrypted attachments. */
 export interface R2Config {
   /** Origin only, no trailing slash. */
   endpoint: string;
