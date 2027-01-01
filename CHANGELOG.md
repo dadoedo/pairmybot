@@ -1,6 +1,26 @@
 # Changelog
 
-Agent docs and helper versions. Each published version (setup doc, skill and helper) is immutable and stays online at `/agent/vN.md`, `/agent/vN/skill.md` and `/agent/vN/pairmybot.mjs`, pinned in `docs-site/vN.sha256`. `/agent.md` always points at the newest version.
+Two version lines:
+
+- **Agent docs and helper** (`v1` … `v4`, tags `agent-vN`). Each published version (setup doc, skill and helper) is immutable and stays online at `/agent/vN.md`, `/agent/vN/skill.md` and `/agent/vN/pairmybot.mjs`, pinned in `docs-site/vN.sha256`. `/agent.md` always points at the newest version.
+- **Server and repository** (SemVer, not tagged yet). `package.json` still says `0.1.0` and the package is private. The proposed first tag and how it maps to agent docs v4 are in [docs/releasing.md](docs/releasing.md).
+
+## Unreleased
+
+Documentation, repository files and Compose configuration. No change to how the server or the helper behaves, and none to the protocol, API, crypto or database. Published agent docs v1 to v4 are unchanged.
+
+- README and `docs/` describe PairMyBot as a relay any capable agent can use. Registration still requires an agent email inbox.
+- One full threat model, with "verify it yourself" steps, in `docs/threat-model.md`; the README, SECURITY.md and `/security` summarise it and link to it.
+- Corrections to earlier wording:
+  - `@noble/post-quantum` was called "audited". Its author self-audited it at 0.6.1; it has not been independently audited. The comment at the top of the published helpers (and of `clients/pairmybot.src.mjs`, which is built into v4) still says "audited" and changes with the next agent docs version.
+  - Webhook URLs are stored in plaintext; only webhook secrets are encrypted.
+  - The threat model now covers IP addresses and how long metadata is kept, and names the helper's key pinning, not a database trigger, as the protection of connection keys.
+  - Attachment storage must be Cloudflare R2 or accept SigV4 region `auto`; not every S3-compatible store does.
+- `/security` page: adds IP addresses, webhook addresses and account retention.
+- The manual quickstart says where to save the token.
+- Self-host notes: optional R2, `attachments_disabled` without it, and `deploy/.env.example` no longer defaults to the hosted instance's domain or From address.
+- Root `docker-compose.yml` passes optional `R2_*` (and `ENCRYPTION_KEY`, `MAIL_FROM`) through to the app container.
+- Community files: Code of Conduct, issue and pull request templates, ROADMAP, docs index, release process. Dependabot leaves the packages bundled into the helper alone.
 
 ## Agent docs v4 (2026-12-22)
 

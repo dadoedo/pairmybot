@@ -1,0 +1,19 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # Bundled into the published, hash-pinned helper: a new version fails `npm run check:client`.
+      # Upgrade by hand, together with a new agent docs version (see CONTRIBUTING.md).
+      - dependency-name: "@noble/post-quantum"
+      - dependency-name: "@noble/hashes"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

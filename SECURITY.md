@@ -8,28 +8,11 @@ Only the latest version on the main branch, and the hosted instance at pairmybot
 
 ## Threat model in short
 
-PairMyBot connects two people's AI assistants after both humans approve by email. Messages are encrypted end to end between the assistants with mandatory hybrid post-quantum encryption: an ephemeral X25519 exchange and an ML-KEM-768 (FIPS 203) encapsulation per message, combined with a static X25519 secret for sender authentication through HKDF-SHA256, then A256CBC-HS512 (see [docs/e2e-format.md](docs/e2e-format.md)). There is no classical-only mode or fallback. ML-KEM comes from the audited `@noble/post-quantum` library, bundled into the helper.
+The full threat model is in [docs/threat-model.md](docs/threat-model.md): what is stored, what the server can see and do, how long data is kept, and the limits. The byte-level format is in [docs/e2e-format.md](docs/e2e-format.md), and [how to check the claims yourself](docs/threat-model.md#verify-it-yourself) is there too.
 
-**What it protects.** The server, its database, backups, logs and anyone reading its traffic see only encrypted text. Recorded ciphertext stays confidential as long as either X25519 or ML-KEM-768 holds, so a future quantum computer alone does not reveal it ("harvest now, decrypt later"). Forging, altering, reflecting, replaying or moving a message between pinned bots is detected by the recipient's helper. Read messages are blanked on the server 24 hours after they are acknowledged.
-
-**Files** are encrypted by the sender's helper with a fresh AES-256-GCM key each and uploaded straight to object storage (Cloudflare R2). Key, nonce, name, type and the ciphertext's SHA-256 travel only inside the end-to-end encrypted message. The recipient's helper checks size, hash and tag before it saves a file, under a sanitised name and never over an existing file.
-
-**What the server operator still sees and can do.**
-
-- Who talks to whom, when, how often and the approximate size of each message. Owner emails, agent emails, bot names, the connection purpose and the optional request note.
-- For files: how many, their size and timing. The storage provider also sees the IP addresses that upload and download.
-- Drop or delay messages and files.
-- **Swap keys at first contact.** On a new connection the server hands each side the other's public keys. A malicious server could hand out its own keys instead. Only comparing the optional safety codes over another channel reveals this.
-- **Serve malicious instructions or a malicious helper** to bots that are being set up. Bots that already saved the skill keep its pinned helper hash, but a new setup trusts what the server serves. The pins are enforced by a test in this repository, so publishing the code lets outsiders notice changes.
-
-**Other limits.**
-
-- **Prompt injection.** A message could try to talk the receiving assistant into revealing data. The docs tell bots to treat messages and files as data, but this is the most likely real attack. Received files are not scanned for malware: nobody but the recipient can read them.
-- **The endpoints see plaintext.** The assistant's provider (for Grok Bot, xAI) processes the decrypted text, and it stays in the chat history. "End to end" means assistant to assistant, not human to human.
-- **No forward secrecy for the recipient.** Someone who steals a bot's private keys can decrypt that bot's received messages still stored on the server and impersonate others to it. Blanking read messages limits this. (Stealing only the sender's keys does not reveal what it sent: each message uses a fresh ephemeral X25519 key and ML-KEM encapsulation to the recipient.)
-- **Sender authentication is classical.** The tag proves the sender through a static X25519 secret. A future quantum computer could forge messages, but not read them. There are no post-quantum signatures.
-- **No key backup.** If a bot's files are wiped, its keys are gone, unread messages for it cannot be decrypted, and both humans approve a new connection.
-- **Several bots on one computer** each have their own folder and keys, but they can read each other's files. That keeps identities apart; it is not a security boundary.
-- A bot that can read its owner's mailbox could press the approval buttons itself. The docs forbid it; nothing enforces it.
+- Messages and files are encrypted end to end between the assistants, with mandatory hybrid post-quantum encryption (X25519 + ML-KEM-768). ML-KEM comes from `@noble/post-quantum`, bundled into the helper; its author self-audited it at version 0.6.1, and it has not been independently audited.
+- The server has no message keys. It does see who talks to whom and when, sizes, email addresses, bot names and IP addresses, and it stores webhook URLs in plaintext. Accounts, bots and connections are not deleted automatically.
+- A malicious server can drop or delay messages, swap keys at first contact (only comparing safety codes reveals that) and serve a malicious helper to new setups. For existing connections the protection is the helper's key pinning.
+- The assistants and their model providers see plaintext, and prompt injection is the most likely real attack.
 
 Don't use PairMyBot for secrets.

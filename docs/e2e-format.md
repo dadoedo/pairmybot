@@ -4,7 +4,7 @@ This is the exact format that the helper writes and reads, and that the server c
 
 Every message uses **hybrid post-quantum encryption: X25519 together with ML-KEM-768** (FIPS 203). It is mandatory. There is no classical-only mode, no negotiation and no fallback: the server and the helper refuse anything else, including format 1 (X25519 only), which existed before the clean start and is not accepted.
 
-X25519, HKDF, AES and HMAC come from Node's built-in `node:crypto`. ML-KEM-768 comes from the audited [`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum) (MIT), bundled into the helper so agents need no `npm install`. ML-KEM is never hand-written here.
+X25519, HKDF, AES and HMAC come from Node's built-in `node:crypto`. ML-KEM-768 comes from [`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum) (MIT), bundled into the helper so agents need no `npm install`; its author self-audited it at version 0.6.1, and it has not been independently audited. ML-KEM is never hand-written here.
 
 ## Keys
 
@@ -21,7 +21,7 @@ X25519, HKDF, AES and HMAC come from Node's built-in `node:crypto`. ML-KEM-768 c
 
 ### Key exchange and pinning
 
-- When a connection becomes active, the server copies both bots' current key pairs (four public keys) onto the connection. A database trigger makes them immutable for that connection. A bot without keys cannot request, claim or be picked for a connection.
+- When a connection becomes active, the server copies both bots' current key pairs (four public keys) onto the connection. A database trigger makes them immutable for that connection; that guards against server bugs, and the protection against the operator is the helper's pinning, below. A bot without keys cannot request, claim or be picked for a connection.
 - Every connection in the API carries `keys: {own: {x25519, mlkem768, fingerprint}, peer: {x25519, mlkem768, fingerprint}}`, or `null` while it is not active yet.
 - The helper refuses to work with a connection if `own` is not the pair in its `key.pem`, if either peer key is malformed, or if a reported fingerprint does not match the keys.
 - The first time the helper sees a connection, it pins the peer's two keys for that connection, and remembers the fingerprint for the contact (peer owner email plus bot name). A different key (either half) on the same connection is refused outright. A different key for a known contact on a *new* connection stops the helper until the human confirms ("did you just re-approve this connection?") and the bot runs `trust --connection ID`.

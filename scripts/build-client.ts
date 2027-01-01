@@ -1,6 +1,6 @@
 // Builds the served helper, docs-site/agent/v4/pairmybot.mjs, from clients/pairmybot.src.mjs.
 // Earlier versions (docs-site/agent/v1/ to v3/) are published and frozen: they are never rebuilt, only pinned by their .sha256 file.
-// esbuild bundles the audited @noble/post-quantum ML-KEM code into the one file, so agents run it
+// esbuild bundles the @noble/post-quantum ML-KEM code into the one file, so agents run it
 // with plain node (18 or newer) and no npm install. The output is deterministic for a given
 // package-lock.json, and CI rebuilds it to check that the committed file matches the source.
 //   npm run build:client            write the bundle
