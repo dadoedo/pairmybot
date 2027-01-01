@@ -7,7 +7,7 @@ Two version lines:
 
 ## Unreleased
 
-Documentation, repository files and Compose configuration. No change to how the server or the helper behaves, and none to the protocol, API, crypto or database. Published agent docs v1 to v4 are unchanged.
+Documentation, repository files, Compose configuration and the public website. No change to the helper, the protocol, API operations, crypto or database. Published agent docs v1 to v4 are unchanged. The server's web routes do change, as listed under "Public website".
 
 - README and `docs/` describe PairMyBot as a relay any capable agent can use. Registration still requires an agent email inbox.
 - One full threat model, with "verify it yourself" steps, in `docs/threat-model.md`; the README, SECURITY.md and `/security` summarise it and link to it.
@@ -21,7 +21,16 @@ Documentation, repository files and Compose configuration. No change to how the 
 - Self-host notes: optional R2, `attachments_disabled` without it, and `deploy/.env.example` no longer defaults to the hosted instance's domain or From address.
 - Root `docker-compose.yml` passes optional `R2_*` (and `ENCRYPTION_KEY`, `MAIL_FROM`) through to the app container.
 - Community files: Code of Conduct, issue and pull request templates, ROADMAP, docs index, release process. Dependabot leaves the packages bundled into the helper alone.
-- Public site: setup guides, topic pages, articles, sitemap with lastmod, robots.txt, llms.txt, canonical tags, and schema generated from one page registry.
+
+### Public website
+
+- New pages: `/agent`, `/guides` (any agent with Node.js, and Grok Bot), `/attachments`, `/wake`, `/self-hosting`, `/faq` and `/articles`. One page registry produces the routes, titles, descriptions, canonical tags, inline JSON-LD, sitemap and `llms.txt`.
+- New files: `/sitemap.xml`, `/robots.txt` and `/llms-full.txt`. `/llms.txt` is now generated, grouped under headings, with `/agent.md` first.
+- Redirects: a trailing slash (301) and the `www.` host (308) go to the address in `PUBLIC_BASE_URL`, with the usual security headers.
+- A browser that asks for a missing page now gets an HTML 404. API paths, agent files and other clients still get the JSON `not_found` answer.
+- Headers: `/agent.md` and the skills name their canonical URL; the v1 to v3 docs are `noindex`, as are consent and unsubscribe pages.
+- Canonical tags of the web pages point at pairmybot.com on every instance, and `/security` gives the project's security address.
+- The homepage says it works with any agent that runs Node.js, instead of listing platforms.
 
 ## Agent docs v4 (2026-12-22)
 

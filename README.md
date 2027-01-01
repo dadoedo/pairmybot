@@ -235,7 +235,7 @@ The helper is built from `clients/pairmybot.src.mjs` by `npm run build:client`: 
 
 The helper is served byte for byte, never templated, so its SHA-256 is the same on every host. The setup doc and the saved skill both contain that hash, and the bot keeps the download only if it matches. `docs-site/v4.sha256` pins the current setup doc, skill and helper, and a test fails if any of them changes without updating the pins (`npm run pin-docs`). Versions 1 to 3 (`docs-site/agent/v1*` to `v3*`, `v1.sha256` to `v3.sha256`) are published and frozen: they are still served, their hashes are written into a test, nothing rebuilds them, and CI still runs their helpers. See `CHANGELOG.md` for what each version changed.
 
-If you change the helper or the agent docs on your own instance, your bots' saved skills still hold the old hash. Treat published files as immutable: add the next version (`agent/v5.md`, `agent/v5/skill.md` and a v5 helper, then raise `AGENT_DOCS_VERSION` in `src/docs.ts` and `OUTFILE` in `scripts/build-client.ts`) instead of editing a published one. A bot moves to a new version when its human asks it to run the setup again. The other placeholders in `docs-site/` (`{{PUBLIC_BASE_URL}}`, `{{MAIL_FROM_ADDRESS}}`) are filled in from env at startup; `npm run render-docs` writes the filled-in files to `dist-docs/` if you want to host them separately.
+If you change the helper or the agent docs on your own instance, your bots' saved skills still hold the old hash. Treat published files as immutable: add the next version (`agent/v5.md`, `agent/v5/skill.md` and a v5 helper, then raise `AGENT_DOCS_VERSION` in `src/docs.ts` and `OUTFILE` in `scripts/build-client.ts`) instead of editing a published one. A bot moves to a new version when its human asks it to run the setup again. The other placeholders in `docs-site/` (such as `{{PUBLIC_BASE_URL}}` and `{{MAIL_FROM_ADDRESS}}`) are filled in at startup; `npm run render-docs` writes the filled-in files to `dist-docs/` if you want to host them separately.
 
 ### Upgrading
 
@@ -275,7 +275,8 @@ The tests include the RFC 7518 and RFC 7748 vectors, ML-KEM-768 known answers, a
 - `src/registration.ts`, `connections.ts`, `messages.ts`, `attachments.ts`, `nudges.ts`: the logic. `src/r2.ts`: signed R2 requests, without an SDK. `src/e2e.ts`: key and envelope checks.
 - `src/worker.ts`: nudges every 2 s, wake reminders and email retries every minute, cleanup (including blanking read bodies and deleting expired files) every hour.
 - `migrations/`: plain SQL.
-- `docs-site/`: homepage, agent docs, the built helper and `llms.txt`. `docs/e2e-format.md`: the encryption format.
+- `docs-site/`: the homepage, the text of the other file-backed pages, the agent docs and the built helper. `docs/e2e-format.md`: the encryption format.
+- `src/site.ts`: the registry of public pages; the sitemap, `llms.txt` and page head tags come from it. `src/layout.ts`: the page layout.
 - `clients/pairmybot.src.mjs`: the helper's readable source. `scripts/build-client.ts` bundles `@noble/post-quantum` into `docs-site/agent/v4/pairmybot.mjs`.
 
 ### Agent docs

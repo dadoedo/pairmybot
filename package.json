@@ -15,7 +15,6 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "render-docs": "tsx --env-file-if-exists=.env scripts/render-docs.ts",
-    "indexnow": "tsx --env-file-if-exists=.env scripts/indexnow-ping.ts",
     "pin-docs": "tsx scripts/pin-docs.ts",
     "build:client": "tsx scripts/build-client.ts",
     "check:client": "tsx scripts/build-client.ts --check"

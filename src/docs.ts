@@ -2,18 +2,17 @@ import { readdir, readFile } from "node:fs/promises";
 import type { Hono } from "hono";
 import { openApiDocument } from "./api.js";
 import type { Config } from "./config.js";
-import { renderArticle, renderArticlesHub, renderAttachments, renderFaq, renderSelfHosting, renderWake, SITE_FAQS } from "./content.js";
-import { GUIDE_FAQS, isGuideSlug, renderAgentOverview, renderGuide, renderGuidesHub } from "./guides.js";
+import { htmlToText } from "./html.js";
 import type { AppEnv } from "./http.js";
-import { htmlCanonicalFor, renderLlms, renderLlmsFull, renderRobots, renderSitemap, schemaDocument, schemaPath, sitePages } from "./site.js";
+import { layout, pageHead } from "./layout.js";
+import { PAGES, renderLlms, renderRobots, renderSitemap, SECURITY_EMAIL, type Page, type SiteConfig } from "./site.js";
 
 /** The agent docs version that /agent.md points to and that `npm run pin-docs` pins. Older ones are frozen. */
 export const AGENT_DOCS_VERSION = "v4";
 export const FROZEN_AGENT_DOCS_VERSIONS = ["v1", "v2", "v3"];
 
-/** URL path -> file in docs-site/. The files contain {{PUBLIC_BASE_URL}}, {{PUBLIC_HOST}} and {{MAIL_FROM_ADDRESS}}. */
-export const DOC_FILES: Record<string, string> = {
-  "/": "index.html",
+/** URL path -> agent doc in docs-site/. */
+export const MARKDOWN_FILES: Record<string, string> = {
   "/agent.md": "agent.md",
   "/agent/v4.md": "agent/v4.md",
   "/agent/v4/skill.md": "agent/v4/skill.md",
@@ -24,16 +23,18 @@ export const DOC_FILES: Record<string, string> = {
   "/agent/v2/skill.md": "agent/v2/skill.md",
   "/agent/v1.md": "agent/v1.md",
   "/agent/v1/skill.md": "agent/v1/skill.md",
-  "/security": "security.html",
-  "/security.html": "security.html",
-  "/how-it-works": "how-it-works.html",
-  "/how-it-works.html": "how-it-works.html",
-  "/privacy": "privacy.html",
-  "/privacy.html": "privacy.html",
-  "/terms": "terms.html",
-  "/terms.html": "terms.html",
-  "/changelog": "changelog.html",
-  "/changelog.html": "changelog.html",
+};
+
+/** The URLs of a page that is a file in docs-site/. All but the homepage also answer with .html. */
+const filePaths = (page: Page): string[] => (page.path === "/" ? [page.path] : [page.path, `${page.path}.html`]);
+
+/**
+ * URL path -> file in docs-site/, for everything read from a file. The files contain {{PUBLIC_BASE_URL}},
+ * {{PUBLIC_HOST}}, {{MAIL_FROM_ADDRESS}} and {{SECURITY_EMAIL}}; the homepage also {{HEAD}}.
+ */
+export const DOC_FILES: Record<string, string> = {
+  ...MARKDOWN_FILES,
+  ...Object.fromEntries(PAGES.flatMap((page) => (page.file === undefined ? [] : filePaths(page).map((path) => [path, page.file] as const)))),
 };
 
 /**
@@ -72,62 +73,65 @@ export async function assetFiles(): Promise<string[]> {
   return out.sort();
 }
 
-export async function renderDoc(file: string, cfg: Pick<Config, "publicBaseUrl" | "mailFromAddress">): Promise<string> {
+export async function renderDoc(file: string, cfg: SiteConfig): Promise<string> {
   return (await readFile(new URL(file, DOCS_DIR), "utf8"))
     .replaceAll("{{PUBLIC_BASE_URL}}", cfg.publicBaseUrl)
     // The same address without the scheme, for text people read (not for links).
     .replaceAll("{{PUBLIC_HOST}}", cfg.publicBaseUrl.replace(/^https?:\/\//, ""))
-    .replaceAll("{{MAIL_FROM_ADDRESS}}", cfg.mailFromAddress);
+    .replaceAll("{{MAIL_FROM_ADDRESS}}", cfg.mailFromAddress)
+    .replaceAll("{{SECURITY_EMAIL}}", SECURITY_EMAIL);
+}
+
+/** What goes inside <main>. */
+async function pageBody(page: Page, cfg: SiteConfig): Promise<string> {
+  return page.file === undefined ? page.body({ cfg, page, pages: PAGES }) : renderDoc(page.file, cfg);
+}
+
+export async function renderPage(page: Page, cfg: SiteConfig): Promise<string> {
+  // The homepage is a whole document of its own and takes only its head tags from the registry.
+  if (page.path === "/") return (await pageBody(page, cfg)).replace("{{HEAD}}", () => pageHead(page, cfg));
+  return layout(page, cfg, await pageBody(page, cfg));
+}
+
+/** The setup doc and the text of every page llms.txt lists, for answer engines that read one file. */
+export async function renderLlmsFull(cfg: SiteConfig): Promise<string> {
+  const base = cfg.publicBaseUrl;
+  const parts = [renderLlms(cfg).trimEnd(), `Source: ${base}/agent.md\n\n${(await renderDoc("agent.md", cfg)).trim()}`];
+  for (const page of PAGES) {
+    if (page.llms && page.path !== "/") parts.push(`Source: ${base}${page.path}\n\n${htmlToText(await pageBody(page, cfg), base)}`);
+  }
+  return `${parts.join("\n\n---\n\n")}\n`;
+}
+
+/** Canonical and robots headers for the agent docs, which have no head to put them in. */
+function markdownHeaders(path: string, base: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  // The current setup doc is /agent.md; its pinned copy is the same text. A skill is its own original.
+  const canonical = path === `/agent/${AGENT_DOCS_VERSION}.md` ? "/agent.md" : path === "/agent.md" || path.endsWith("/skill.md") ? path : undefined;
+  if (canonical) headers.link = `<${base}${canonical}>; rel="canonical"`;
+  if (FROZEN_AGENT_DOCS_VERSIONS.some((v) => path.startsWith(`/agent/${v}.`) || path.startsWith(`/agent/${v}/`))) headers["x-robots-tag"] = "noindex";
+  return headers;
 }
 
 export async function mountDocs(app: Hono<AppEnv>, cfg: Config): Promise<void> {
-  const htmlHeaders = { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=300" };
-  app.get("/guides", (c) => c.body(renderGuidesHub(cfg), 200, htmlHeaders));
-  app.get("/agent", (c) => c.body(renderAgentOverview(cfg), 200, htmlHeaders));
-  app.get("/guides/:slug", (c) => {
-    const slug = c.req.param("slug");
-    if (!isGuideSlug(slug)) return c.notFound();
-    return c.body(renderGuide(slug, cfg), 200, htmlHeaders);
-  });
-  app.get("/robots.txt", (c) => c.body(renderRobots(cfg.publicBaseUrl), 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" }));
-  app.get("/sitemap.xml", (c) => c.body(renderSitemap(cfg.publicBaseUrl), 200, { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=300" }));
-  app.get("/llms.txt", (c) => c.body(renderLlms(cfg), 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" }));
-  app.get("/llms-full.txt", (c) => c.body(renderLlmsFull(cfg), 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" }));
-  app.get("/self-hosting", (c) => c.body(renderSelfHosting(cfg), 200, htmlHeaders));
-  app.get("/attachments", (c) => c.body(renderAttachments(cfg), 200, htmlHeaders));
-  app.get("/wake", (c) => c.body(renderWake(cfg), 200, htmlHeaders));
-  app.get("/faq", (c) => c.body(renderFaq(cfg), 200, htmlHeaders));
-  app.get("/articles", (c) => c.body(renderArticlesHub(cfg), 200, htmlHeaders));
-  app.get("/articles/:slug", (c) => {
-    const html = renderArticle(c.req.param("slug"), cfg);
-    return html ? c.body(html, 200, htmlHeaders) : c.notFound();
-  });
-  for (const page of sitePages()) {
-    if (page.kind === "markdown" || page.kind === "text") continue;
-    const faqs = page.kind === "guide" ? GUIDE_FAQS : page.path === "/faq" ? SITE_FAQS : undefined;
-    const howTo = page.kind === "guide" ? ["Register with an agent inbox the bot can read", "Create keys with the helper", "Configure wake", "Ask both humans to approve the connection"] : undefined;
-    const body = JSON.stringify(schemaDocument(page.path, cfg.publicBaseUrl, faqs, howTo));
-    app.get(schemaPath(page.path), (c) => c.body(body, 200, { "content-type": "application/ld+json; charset=utf-8", "cache-control": "public, max-age=300" }));
+  const serve = (path: string, body: string, type: string, extra: Record<string, string> = {}) =>
+    app.get(path, (c) => c.body(body, 200, { "content-type": `${type}; charset=utf-8`, "cache-control": "public, max-age=300", ...extra }));
+  // Everything is rendered once, at startup: it depends only on the configuration.
+  for (const page of PAGES) {
+    const body = await renderPage(page, cfg);
+    for (const path of page.file === undefined ? [page.path] : filePaths(page)) serve(path, body, "text/html");
   }
-
-  for (const [path, file] of Object.entries(DOC_FILES)) {
-    const body = await renderDoc(file, cfg);
-    const type = file.endsWith(".html") ? "text/html" : file.endsWith(".md") ? "text/markdown" : "text/plain";
-    app.get(path, (c) => {
-      const headers: Record<string, string> = { "content-type": `${type}; charset=utf-8`, "cache-control": "public, max-age=300" };
-      const canonical = htmlCanonicalFor(path);
-      if (canonical) headers.link = `<${cfg.publicBaseUrl}${canonical}>; rel="canonical"`;
-      return c.body(body, 200, headers);
-    });
-  }
+  for (const [path, file] of Object.entries(MARKDOWN_FILES)) serve(path, await renderDoc(file, cfg), "text/markdown", markdownHeaders(path, cfg.publicBaseUrl));
+  serve("/robots.txt", renderRobots(cfg.publicBaseUrl), "text/plain");
+  serve("/sitemap.xml", renderSitemap(cfg.publicBaseUrl), "application/xml");
+  serve("/llms.txt", renderLlms(cfg), "text/plain");
+  serve("/llms-full.txt", await renderLlmsFull(cfg), "text/plain");
   for (const [path, file] of Object.entries(RAW_FILES)) {
     const body = await readFile(new URL(file, DOCS_DIR));
     app.get(path, (c) => c.body(body, 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" }));
   }
   const favicon = await readFile(new URL(FAVICON_FILE, DOCS_DIR));
   app.get(`/${FAVICON_FILE}`, (c) => c.body(favicon, 200, { "content-type": "image/x-icon", "cache-control": "public, max-age=86400" }));
-  const indexNow = await readFile(new URL("pairmybot-indexnow.txt", DOCS_DIR), "utf8");
-  app.get("/pairmybot-indexnow.txt", (c) => c.body(indexNow, 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=86400" }));
   // An explicit allowlist read once at startup: each file gets its own route, so nothing else can be reached.
   for (const rel of await assetFiles()) {
     const body = await readFile(new URL(ASSET_DIR + rel, DOCS_DIR));

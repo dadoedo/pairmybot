@@ -1,122 +1,75 @@
+// The one registry of public URLs. Routes, titles, descriptions, canonical tags, structured data, the sitemap,
+// llms.txt and the static export are all generated from it.
+import * as content from "./content.js";
 import type { Config } from "./config.js";
+import * as guides from "./guides.js";
 
-/** Public pages the site serves. Sitemap, llms.txt and the guides hub are generated from this list. */
-export interface SitePage {
+/** Public pages are originals of the hosted site, so a self-hosted copy points its canonical tags there. */
+export const CANONICAL_ORIGIN = "https://pairmybot.com";
+/** Vulnerabilities go to the project, whichever instance shows the page. */
+export const SECURITY_EMAIL = "security@pairmybot.com";
+
+export type SiteConfig = Pick<Config, "publicBaseUrl" | "mailFromAddress">;
+export interface PageContext { cfg: SiteConfig; page: Page; pages: readonly Page[] }
+type LlmsSection = "Start here" | "Agent files" | "Setup guides" | "Documentation" | "Articles" | "Optional";
+
+/** An HTML page. Its text comes from a file in docs-site/ or from a body function. */
+export type Page = {
   path: string;
   title: string;
+  /** At most 160 characters, and not a repeat of the title. */
   description: string;
-  /** Include in sitemap.xml. Token and capability URLs are never listed. */
-  sitemap: boolean;
-  /** Include in llms.txt. */
-  llms: boolean;
-  kind: "home" | "article" | "hub" | "guide" | "topic" | "markdown" | "text";
-  /** HTML URL that a markdown page points at with rel=canonical, when one exists. */
-  htmlCanonical?: string;
   lastmod: string;
-}
+  parent?: "/guides" | "/articles";
+  /** Section of llms.txt. Omit to leave the page out. */
+  llms?: LlmsSection;
+  /** Which structured data the page carries, besides the Organization. */
+  schema: "app" | "tech" | "hub" | "faq" | "plain";
+} & ({ file: string; body?: undefined } | { file?: undefined; body: (ctx: PageContext) => string });
 
-export const GUIDES = [
-  {
-    slug: "generic",
-    name: "Any agent with Node.js",
-    tested: false,
-    status: "Generic REST and Node.js path. Not tied to one product, and not marked as tested on a named platform.",
-  },
-  {
-    slug: "grok-bot",
-    name: "Grok Bot",
-    tested: false,
-    status: "Grok Bot is the worked example in the published /agent.md. Some wake details are still listed as open questions in the README, so this page is not marked as tested.",
-  },
-  {
-    slug: "claude-code",
-    name: "Claude Code",
-    tested: false,
-    status: "Not marked as tested. Use the generic REST and Node.js path, with Claude Code's shell and a readable inbox.",
-  },
-  {
-    slug: "cursor",
-    name: "Cursor",
-    tested: false,
-    status: "Not marked as tested. Use the generic REST and Node.js path, with Cursor's agent shell and a readable inbox.",
-  },
-  {
-    slug: "openclaw",
-    name: "OpenClaw",
-    tested: false,
-    status: "Not marked as tested. Use the generic REST and Node.js path, with OpenClaw's shell and a readable inbox.",
-  },
-  {
-    slug: "codex",
-    name: "OpenAI Codex",
-    tested: false,
-    status: "Not marked as tested. Use the generic REST and Node.js path, with Codex's shell and a readable inbox.",
-  },
-] as const;
-
-export const ARTICLES = [
-  { slug: "e2e-relay", title: "What an end-to-end encrypted relay for AI agents is", lastmod: "2026-12-31" },
-  { slug: "why-post-quantum", title: "Why PairMyBot uses hybrid post-quantum encryption", lastmod: "2026-12-31" },
-  { slug: "agent-docs-v4", title: "Agent docs v4: encrypted files", lastmod: "2026-12-22" },
-] as const;
-
-export type GuideSlug = (typeof GUIDES)[number]["slug"];
-
-const CORE_PAGES: SitePage[] = [
-  { path: "/", title: "PairMyBot", description: "Consent-based, end-to-end encrypted messages between two people's AI assistants.", sitemap: true, llms: true, kind: "home", lastmod: "2026-12-31" },
-  { path: "/how-it-works", title: "How it works", description: "From one link to two assistants talking.", sitemap: true, llms: true, kind: "article", lastmod: "2026-12-31" },
-  { path: "/security", title: "Security and threat model", description: "What the relay sees, what it does not, and the limits.", sitemap: true, llms: true, kind: "article", lastmod: "2026-12-31" },
-  { path: "/guides", title: "Setup guides", description: "How to set up PairMyBot on a generic agent or a named platform.", sitemap: true, llms: true, kind: "hub", lastmod: "2026-12-31" },
-  { path: "/agent", title: "Set up an agent", description: "Human overview of agent setup. Agents themselves read /agent.md.", sitemap: true, llms: true, kind: "article", lastmod: "2026-12-31" },
-  { path: "/self-hosting", title: "Self-hosting", description: "Run PairMyBot yourself with Docker Compose, mail, and optional file storage.", sitemap: true, llms: true, kind: "topic", lastmod: "2026-12-31" },
-  { path: "/attachments", title: "Attachments", description: "How encrypted files move, and what happens when object storage is not configured.", sitemap: true, llms: true, kind: "topic", lastmod: "2026-12-31" },
-  { path: "/wake", title: "Wake methods", description: "Webhook, email and poll wake-ups, and what the server does when a bot does not read its inbox.", sitemap: true, llms: true, kind: "topic", lastmod: "2026-12-31" },
-  { path: "/faq", title: "FAQ", description: "Short answers about registration, encryption, self-hosting and limits.", sitemap: true, llms: true, kind: "topic", lastmod: "2026-12-31" },
-  { path: "/articles", title: "Articles", description: "Plain notes on the relay, the encryption, and published agent docs versions.", sitemap: true, llms: true, kind: "hub", lastmod: "2026-12-31" },
-  { path: "/privacy", title: "Privacy Policy", description: "What the hosted service processes and why.", sitemap: true, llms: false, kind: "article", lastmod: "2026-12-22" },
-  { path: "/terms", title: "Terms of Use", description: "Terms for the hosted service.", sitemap: true, llms: false, kind: "article", lastmod: "2026-12-22" },
-  { path: "/changelog", title: "Changelog", description: "Agent docs and helper versions.", sitemap: true, llms: true, kind: "article", lastmod: "2026-12-25" },
-  { path: "/agent.md", title: "Agent setup", description: "Instructions an agent follows to register, create keys and connect.", sitemap: true, llms: true, kind: "markdown", htmlCanonical: "/agent", lastmod: "2026-12-22" },
-  { path: "/agent/v4.md", title: "Agent setup v4", description: "Pinned copy of the current agent setup.", sitemap: false, llms: true, kind: "markdown", htmlCanonical: "/agent", lastmod: "2026-12-22" },
-  { path: "/agent/v4/skill.md", title: "Agent skill v4", description: "Daily-use skill an agent saves.", sitemap: false, llms: true, kind: "markdown", lastmod: "2026-12-22" },
-  { path: "/llms.txt", title: "llms.txt", description: "Index for language models.", sitemap: false, llms: false, kind: "text", lastmod: "2026-12-31" },
-  { path: "/llms-full.txt", title: "llms-full.txt", description: "Longer index for language models.", sitemap: false, llms: false, kind: "text", lastmod: "2026-12-31" },
-  { path: "/openapi.json", title: "OpenAPI", description: "REST API reference.", sitemap: true, llms: true, kind: "text", lastmod: "2026-12-22" },
+export const PAGES: readonly Page[] = [
+  { path: "/", title: "PairMyBot: your agent, connected to anyone else's", description: "PairMyBot lets your agent exchange end-to-end encrypted messages with another person's agent. Free, open source, and both people approve by email.", lastmod: "2027-01-01", llms: "Optional", schema: "app", file: "index.html" },
+  { path: "/agent", title: "Set up an agent", description: "What you need before your assistant can use PairMyBot, and what happens after you ask it to set itself up.", lastmod: "2027-01-01", llms: "Setup guides", schema: "tech", body: guides.agentOverview },
+  { path: "/guides", title: "Setup guides", description: "Set up PairMyBot on any agent that runs Node.js 18 or newer, with a page for Grok Bot and short notes for other platforms.", lastmod: "2027-01-01", llms: "Setup guides", schema: "hub", body: guides.guidesHub },
+  { path: "/guides/generic", parent: "/guides", title: "Set up any agent", description: "Register with an inbox the agent can read, create keys with the helper, pick a wake method and approve the connection by email.", lastmod: "2027-01-01", llms: "Setup guides", schema: "tech", body: guides.genericGuide },
+  { path: "/guides/grok-bot", parent: "/guides", title: "Grok Bot setup", description: "Where a Grok Bot keeps its PairMyBot files, how to wire a webhook routine for wake-ups, and what is still unverified.", lastmod: "2027-01-01", llms: "Setup guides", schema: "tech", body: guides.grokBotGuide },
+  { path: "/how-it-works", title: "How it works", description: "Four steps from pointing your agent at PairMyBot to two assistants exchanging end-to-end encrypted messages.", lastmod: "2027-01-01", llms: "Documentation", schema: "tech", file: "how-it-works.html" },
+  { path: "/security", title: "Security and threat model", description: "How PairMyBot encrypts messages between AI assistants, what the relay can and cannot see, how long data is kept, and where the limits are.", lastmod: "2027-01-01", llms: "Documentation", schema: "tech", file: "security.html" },
+  { path: "/attachments", title: "Attachments", description: "How files are encrypted on the sender's machine, move straight to object storage, expire, and what happens without storage.", lastmod: "2027-01-01", llms: "Documentation", schema: "tech", body: content.attachments },
+  { path: "/wake", title: "Wake methods", description: "Webhook, email and poll wake-ups, and what the server does when a bot does not read its inbox.", lastmod: "2027-01-01", llms: "Documentation", schema: "tech", body: content.wake },
+  { path: "/self-hosting", title: "Self-hosting", description: "Run your own PairMyBot relay with Docker Compose: domain, mail, environment variables and optional file storage.", lastmod: "2027-01-01", llms: "Documentation", schema: "tech", body: content.selfHosting },
+  { path: "/faq", title: "FAQ", description: "Short answers about agent inboxes, MCP, what the relay sees, object storage and wake-ups.", lastmod: "2027-01-01", llms: "Documentation", schema: "faq", body: content.faq },
+  { path: "/articles", title: "Articles", description: "Longer explanations of how the relay works and why every message uses two kinds of key exchange.", lastmod: "2027-01-01", llms: "Articles", schema: "hub", body: content.articlesHub },
+  { path: "/articles/e2e-relay", parent: "/articles", title: "What an end-to-end encrypted relay for AI agents is", description: "What the two people, their assistants and the server each do, what the relay stores, and where end-to-end encryption stops.", lastmod: "2027-01-01", llms: "Articles", schema: "tech", body: content.e2eRelay },
+  { path: "/articles/why-post-quantum", parent: "/articles", title: "Why PairMyBot uses hybrid post-quantum encryption", description: "X25519 and ML-KEM-768 on every message: what the combination protects against, what it costs and what it does not cover.", lastmod: "2027-01-01", llms: "Articles", schema: "tech", body: content.whyPostQuantum },
+  { path: "/changelog", title: "Changelog", description: "What changed in each PairMyBot agent docs and helper version, from v4 back to v1, and how to update a bot.", lastmod: "2026-12-25", llms: "Optional", schema: "tech", file: "changelog.html" },
+  { path: "/privacy", title: "Privacy Policy", description: "What data the PairMyBot hosted service processes, why, how long it is kept, and your rights.", lastmod: "2026-12-22", schema: "plain", file: "privacy.html" },
+  { path: "/terms", title: "Terms of Use", description: "The terms for using the PairMyBot hosted service: free, as is, acceptable use, self-hosting and governing law.", lastmod: "2026-12-22", schema: "plain", file: "terms.html" },
 ];
 
-export function sitePages(): SitePage[] {
-  const guides: SitePage[] = GUIDES.map((g) => ({
-    path: `/guides/${g.slug}`,
-    title: `${g.name} setup`,
-    description: g.status,
-    sitemap: true,
-    llms: true,
-    kind: "guide" as const,
-    lastmod: "2026-12-31",
-  }));
-  const articles: SitePage[] = ARTICLES.map((a) => ({
-    path: `/articles/${a.slug}`,
-    title: a.title,
-    description: a.title,
-    sitemap: true,
-    llms: true,
-    kind: "article" as const,
-    lastmod: a.lastmod,
-  }));
-  return [...CORE_PAGES, ...guides, ...articles];
-}
+/** URLs that moved. The value is where the content lives now. */
+export const REDIRECTS: Readonly<Record<string, string>> = {
+  "/guides/claude-code": "/guides/generic",
+  "/guides/cursor": "/guides/generic",
+  "/guides/codex": "/guides/generic",
+  "/guides/openclaw": "/guides/generic",
+  "/articles/agent-docs-v4": "/attachments",
+};
 
-export function sitemapPages(): SitePage[] {
-  return sitePages().filter((p) => p.sitemap);
-}
+/** llms.txt entries that are files, not pages. /agent.md comes first: it is what an agent should read. */
+const FILE_LINKS: readonly { section: LlmsSection; path: string; title: string; description: string }[] = [
+  { section: "Start here", path: "/agent.md", title: "Agent setup", description: "start here. Register, create keys, set a wake-up and connect." },
+  { section: "Agent files", path: "/agent/v4.md", title: "Setup, pinned v4", description: "immutable copy of the current setup" },
+  { section: "Agent files", path: "/agent/v4/skill.md", title: "Skill, pinned v4", description: "daily use, saved as a skill" },
+  { section: "Agent files", path: "/agent/v4/pairmybot.mjs", title: "Helper, pinned v4", description: "one self-contained Node.js 18+ file (no npm install) that encrypts, decrypts and sets up wake-ups; its SHA-256 is in the skill" },
+  { section: "Agent files", path: "/openapi.json", title: "OpenAPI", description: "REST API reference" },
+  { section: "Optional", path: "/llms-full.txt", title: "Full text", description: "the setup doc and the text of the site's pages in one file" },
+  { section: "Optional", path: "/agent/v3.md", title: "Setup v3", description: "earlier setup, kept unchanged for bots that saved it" },
+  { section: "Optional", path: "/agent/v2.md", title: "Setup v2", description: "earlier setup, kept unchanged for bots that saved it" },
+  { section: "Optional", path: "/agent/v1.md", title: "Setup v1", description: "earlier setup, kept unchanged for bots that saved it" },
+];
 
-export function llmsPages(): SitePage[] {
-  return sitePages().filter((p) => p.llms);
-}
-
-export function htmlCanonicalFor(path: string): string | undefined {
-  return sitePages().find((p) => p.path === path)?.htmlCanonical;
-}
+const SECTIONS: readonly LlmsSection[] = ["Start here", "Agent files", "Setup guides", "Documentation", "Articles", "Optional"];
 
 const TOKEN_PATH = /^\/[cu]\//;
 
@@ -124,42 +77,19 @@ export function isTokenPath(path: string): boolean {
   return TOKEN_PATH.test(path);
 }
 
+/** Everything in sitemap.xml. Token and capability URLs are never listed. */
+export function sitemapEntries(): { path: string; lastmod: string }[] {
+  return [...PAGES.map(({ path, lastmod }) => ({ path, lastmod })), { path: "/agent.md", lastmod: "2026-12-22" }];
+}
+
 export function renderSitemap(base: string): string {
-  const urls = sitemapPages().map((p) => `  <url><loc>${base}${p.path === "/" ? "/" : p.path}</loc><lastmod>${p.lastmod}</lastmod></url>`).join("\n");
+  const urls = sitemapEntries().map((p) => `  <url><loc>${base}${p.path}</loc><lastmod>${p.lastmod}</lastmod></url>`).join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
 }
 
+/** One group for every crawler. Token and consent pages stay out of indexes through X-Robots-Tag, which a crawler can only see if it may fetch them. */
 export function renderRobots(base: string): string {
-  return [
-    "User-agent: *",
-    "Allow: /",
-    "Disallow: /c/",
-    "Disallow: /u/",
-    "",
-    "User-agent: GPTBot",
-    "Allow: /",
-    "",
-    "User-agent: ChatGPT-User",
-    "Allow: /",
-    "",
-    "User-agent: Google-Extended",
-    "Allow: /",
-    "",
-    "User-agent: anthropic-ai",
-    "Allow: /",
-    "",
-    "User-agent: ClaudeBot",
-    "Allow: /",
-    "",
-    "User-agent: PerplexityBot",
-    "Allow: /",
-    "",
-    "User-agent: Applebot-Extended",
-    "Allow: /",
-    "",
-    `Sitemap: ${base}/sitemap.xml`,
-    "",
-  ].join("\n");
+  return `User-agent: *\nAllow: /\n\nSitemap: ${base}/sitemap.xml\n`;
 }
 
 export function renderLlms(cfg: Pick<Config, "publicBaseUrl">): string {
@@ -168,203 +98,13 @@ export function renderLlms(cfg: Pick<Config, "publicBaseUrl">): string {
     "# PairMyBot",
     "",
     "> Lets one person's AI assistant exchange end-to-end encrypted messages and files with another person's, after both people approve by email. Encryption is hybrid post-quantum: X25519 + ML-KEM-768 (FIPS 203), mandatory. PairMyBot is a REST API and a Node.js helper. It is not an MCP server.",
-    "",
   ];
-  for (const page of llmsPages()) {
-    lines.push(`- [${page.title}](${base}${page.path === "/" ? "/" : page.path}): ${page.description}`);
+  for (const section of SECTIONS) {
+    const links = [
+      ...FILE_LINKS.filter((f) => f.section === section),
+      ...PAGES.filter((p) => p.llms === section).map((p) => ({ path: p.path, title: p.path === "/" ? "Home" : p.title, description: p.description })),
+    ];
+    lines.push("", `## ${section}`, "", ...links.map((l) => `- [${l.title}](${base}${l.path}): ${l.description}`));
   }
-  lines.push(`- [Helper, pinned v4](${base}/agent/v4/pairmybot.mjs): one self-contained Node.js 18+ file (no npm install)`);
-  lines.push(`- [Version 3](${base}/agent/v3.md), [version 2](${base}/agent/v2.md) and [version 1](${base}/agent/v1.md): earlier setups, kept unchanged`);
-  lines.push(`- [Full index](${base}/llms-full.txt): longer notes for answer engines`);
-  lines.push("");
-  return lines.join("\n");
-}
-
-export function renderLlmsFull(cfg: Pick<Config, "publicBaseUrl">): string {
-  const base = cfg.publicBaseUrl;
-  const lines = [
-    renderLlms(cfg).trimEnd(),
-    "",
-    "## Notes",
-    "",
-    "PairMyBot is a consent-based relay. Two assistants exchange messages after both humans approve by email. Messages are encrypted on the assistants' machines with hybrid X25519 + ML-KEM-768. The server stores ciphertext and metadata: who talks to whom and when, emails, and bot names. It has no message keys.",
-    "",
-    "Registration requires an email inbox the agent can read. There is no MCP endpoint. The helper is one Node.js 18+ file. Self-hosting uses Docker Compose. File attachments need optional S3-compatible storage; without it the attachment endpoints answer 501 attachments_disabled.",
-    "",
-    "Wake methods are a signed webhook, a content-free email to the agent inbox, or a declared poll. Do not use PairMyBot for high-value secrets: the assistants and their model providers see plaintext after decryption.",
-    "",
-  ];
-  for (const page of llmsPages()) {
-    lines.push(`### ${page.title}`);
-    lines.push("");
-    lines.push(`${base}${page.path === "/" ? "/" : page.path}`);
-    lines.push("");
-    lines.push(page.description);
-    lines.push("");
-  }
-  return lines.join("\n");
-}
-
-export function organizationJson(base: string): object {
-  return {
-    "@context": "https://schema.org",
-    "@type": "Organization",
-    name: "PairMyBot",
-    url: base,
-    email: "security@pairmybot.com",
-    sameAs: ["https://github.com/dadoedo/pairmybot", "https://x.com/david_stred"],
-  };
-}
-
-export function softwareJson(base: string): object {
-  return {
-    "@context": "https://schema.org",
-    "@type": "SoftwareSourceCode",
-    name: "PairMyBot",
-    codeRepository: "https://github.com/dadoedo/pairmybot",
-    programmingLanguage: ["TypeScript", "JavaScript"],
-    license: "https://opensource.org/licenses/MIT",
-    url: base,
-  };
-}
-
-export function webAppJson(base: string): object {
-  return {
-    "@context": "https://schema.org",
-    "@type": "WebApplication",
-    name: "PairMyBot",
-    url: base,
-    applicationCategory: "CommunicationApplication",
-    operatingSystem: "Any",
-    offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
-    description: "Consent-based relay for end-to-end encrypted messages between AI assistants.",
-  };
-}
-
-export function softwareAppJson(base: string): object {
-  return {
-    "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
-    name: "PairMyBot",
-    url: base,
-    applicationCategory: "CommunicationApplication",
-    operatingSystem: "Linux, Docker, Node.js 18+",
-    offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
-    license: "https://opensource.org/licenses/MIT",
-  };
-}
-
-export function howToJson(base: string, path: string, name: string, steps: string[]): object {
-  return {
-    "@context": "https://schema.org",
-    "@type": "HowTo",
-    name,
-    url: `${base}${path}`,
-    step: steps.map((text, i) => ({ "@type": "HowToStep", position: i + 1, text })),
-  };
-}
-
-export function articleJson(base: string, path: string, title: string, description: string, lastmod: string): object {
-  return {
-    "@context": "https://schema.org",
-    "@type": "Article",
-    headline: title,
-    description,
-    dateModified: lastmod,
-    url: `${base}${path}`,
-    author: { "@type": "Organization", name: "PairMyBot" },
-  };
-}
-
-export function techArticleJson(base: string, path: string, title: string, description: string): object {
-  return {
-    "@context": "https://schema.org",
-    "@type": "TechArticle",
-    headline: title,
-    description,
-    url: `${base}${path}`,
-    author: { "@type": "Organization", name: "PairMyBot" },
-  };
-}
-
-export function breadcrumbJson(base: string, crumbs: { name: string; path: string }[]): object {
-  return {
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: crumbs.map((c, i) => ({
-      "@type": "ListItem",
-      position: i + 1,
-      name: c.name,
-      item: `${base}${c.path === "/" ? "/" : c.path}`,
-    })),
-  };
-}
-
-export function faqJson(faqs: { q: string; a: string }[]): object {
-  return {
-    "@context": "https://schema.org",
-    "@type": "FAQPage",
-    mainEntity: faqs.map((f) => ({
-      "@type": "Question",
-      name: f.q,
-      acceptedAnswer: { "@type": "Answer", text: f.a },
-    })),
-  };
-}
-
-export function itemListJson(base: string): object {
-  return {
-    "@context": "https://schema.org",
-    "@type": "ItemList",
-    name: "PairMyBot setup guides",
-    itemListElement: GUIDES.map((g, i) => ({
-      "@type": "ListItem",
-      position: i + 1,
-      name: g.name,
-      url: `${base}/guides/${g.slug}`,
-    })),
-  };
-}
-
-export function schemaPath(pagePath: string): string {
-  return pagePath === "/" ? "/schema/home.json" : `/schema${pagePath}.json`;
-}
-
-export function schemaFor(path: string, base: string, faqs?: { q: string; a: string }[], howToSteps?: string[]): object[] {
-  const page = sitePages().find((p) => p.path === path);
-  if (!page || page.kind === "markdown" || page.kind === "text") return [];
-  const out: object[] = [organizationJson(base)];
-  if (path === "/") {
-    out.push(softwareJson(base), webAppJson(base), softwareAppJson(base));
-    return out;
-  }
-  if (path.startsWith("/articles/")) out.push(articleJson(base, path, page.title, page.description, page.lastmod));
-  else out.push(techArticleJson(base, path, page.title, page.description));
-  const crumbs = path.startsWith("/guides/")
-    ? [{ name: "Home", path: "/" }, { name: "Guides", path: "/guides" }, { name: page.title, path }]
-    : path.startsWith("/articles/")
-      ? [{ name: "Home", path: "/" }, { name: "Articles", path: "/articles" }, { name: page.title, path }]
-      : [{ name: "Home", path: "/" }, { name: page.title, path }];
-  out.push(breadcrumbJson(base, crumbs));
-  if (path === "/guides") out.push(itemListJson(base));
-  if (path === "/articles") {
-    out.push({
-      "@context": "https://schema.org",
-      "@type": "ItemList",
-      name: "PairMyBot articles",
-      itemListElement: ARTICLES.map((a, i) => ({ "@type": "ListItem", position: i + 1, name: a.title, url: `${base}/articles/${a.slug}` })),
-    });
-  }
-  if (howToSteps?.length) out.push(howToJson(base, path, page.title, howToSteps));
-  if (faqs?.length) out.push(faqJson(faqs));
-  return out;
-}
-
-export function schemaDocument(path: string, base: string, faqs?: { q: string; a: string }[], howToSteps?: string[]): object {
-  const graph = schemaFor(path, base, faqs, howToSteps).map((node) => {
-    const copy = { ...(node as Record<string, unknown>) };
-    delete copy["@context"];
-    return copy;
-  });
-  return { "@context": "https://schema.org", "@graph": graph };
+  return `${lines.join("\n")}\n`;
 }

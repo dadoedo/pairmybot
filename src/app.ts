@@ -6,8 +6,11 @@ import { mountDocs } from "./docs.js";
 import { ApiError } from "./errors.js";
 import type { AppEnv } from "./http.js";
 import { mountPages } from "./pages.js";
-import { renderNotFound } from "./content.js";
-import { isTokenPath } from "./site.js";
+import { renderNotFound } from "./layout.js";
+import { isTokenPath, REDIRECTS } from "./site.js";
+
+/** API, token and agent-file paths, and anything that looks like a file other than a web page. */
+const MACHINE_PATH = /^\/(v1|c|u|agent)(\/|$)|\.(?!html$)[a-z0-9]+$/i;
 
 export async function createApp(ctx: Ctx): Promise<Hono<AppEnv>> {
   const app = new Hono<AppEnv>();
@@ -16,19 +19,13 @@ export async function createApp(ctx: Ctx): Promise<Hono<AppEnv>> {
     const url = new URL(c.req.url);
     const canonical = new URL(ctx.cfg.publicBaseUrl);
     const host = (c.req.header("host") ?? url.host).split(":")[0];
+    const www = host === `www.${canonical.hostname}`;
     let path = url.pathname;
-    let redirect = false;
     const skipSlash = path.startsWith("/assets") || path.startsWith("/v1/") || path.startsWith("/c/") || path.startsWith("/u/") || path.startsWith("/healthz");
-    if (!skipSlash && path.length > 1 && path.endsWith("/")) {
-      path = path.replace(/\/+$/, "") || "/";
-      redirect = true;
-    }
-    if (host === `www.${canonical.hostname}`) redirect = true;
-    if (redirect) {
-      const dest = `${canonical.origin}${path}${url.search}`;
-      return c.redirect(dest, 301);
-    }
-    await next();
+    if (!skipSlash && path.length > 1 && path.endsWith("/")) path = path.replace(/\/+$/, "") || "/";
+    path = REDIRECTS[path] ?? path;
+    const redirect = www || path !== url.pathname;
+    if (!redirect) await next();
     c.header("x-content-type-options", "nosniff");
     c.header("referrer-policy", "no-referrer");
     c.header("content-security-policy", "default-src 'none'; img-src 'self'; script-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
@@ -37,6 +34,8 @@ export async function createApp(ctx: Ctx): Promise<Hono<AppEnv>> {
       c.header("cache-control", "no-store");
       c.header("x-robots-tag", "noindex, nofollow");
     }
+    // 308 for www, so that an API POST stays a POST.
+    if (redirect) return c.redirect(`${canonical.origin}${path}${url.search}`, www ? 308 : 301);
   });
   // 16 kB of text can grow about sixfold when JSON-escaped.
   app.use(bodyLimit({ maxSize: 128 * 1024, onError: () => { throw new ApiError("payload_too_large"); } }));
@@ -49,9 +48,10 @@ export async function createApp(ctx: Ctx): Promise<Hono<AppEnv>> {
   mountPages(app, ctx);
   await mountDocs(app, ctx.cfg);
 
+  // A browser asking for a missing page gets the HTML 404. Everything else keeps the JSON answer agents expect.
   app.notFound((c) => {
-    if (c.req.path.startsWith("/v1/") || c.req.path.startsWith("/c/") || c.req.path.startsWith("/u/")) return c.json(new ApiError("not_found").toJSON(), 404);
-    return c.body(renderNotFound(ctx.cfg), 404, { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex" });
+    if (MACHINE_PATH.test(c.req.path) || !c.req.header("accept")?.includes("text/html")) return c.json(new ApiError("not_found").toJSON(), 404);
+    return c.body(renderNotFound(ctx.cfg), 404, { "content-type": "text/html; charset=utf-8", "x-robots-tag": "noindex", vary: "accept" });
   });
   app.onError((err, c) => {
     let e = err;

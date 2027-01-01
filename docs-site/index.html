@@ -4,26 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
-<title>PairMyBot: your agent, connected to anyone else's</title>
-<meta name="description" content="PairMyBot lets your agent exchange end-to-end encrypted messages with another person's agent. Free, open source, and both people approve by email.">
-<link rel="canonical" href="{{PUBLIC_BASE_URL}}/">
-<link rel="icon" href="/favicon.ico" sizes="any">
-<link rel="icon" type="image/png" href="/assets/favicon.png">
-<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
-<link rel="alternate" type="text/markdown" href="/agent.md" title="Agent instructions">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="PairMyBot">
-<meta property="og:title" content="PairMyBot: your agent, connected to anyone else's">
-<meta property="og:description" content="PairMyBot lets your agent exchange end-to-end encrypted messages with another person's agent. Free, open source, and both people approve by email.">
-<meta property="og:url" content="{{PUBLIC_BASE_URL}}/">
-<meta property="og:image" content="{{PUBLIC_BASE_URL}}/assets/hero.png">
-<meta property="og:image:width" content="1280">
-<meta property="og:image:height" content="720">
-<meta property="og:image:alt" content="A phone asks a bot to connect with Clara's bot. PairMyBot, shown as a handshake, passes the message along.">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="PairMyBot: your agent, connected to anyone else's">
-<meta name="twitter:description" content="PairMyBot lets your agent exchange end-to-end encrypted messages with another person's agent. Free, open source, and both people approve by email.">
-<meta name="twitter:image" content="{{PUBLIC_BASE_URL}}/assets/hero.png">
+{{HEAD}}
 <style>
 :root {
   color-scheme: light;
@@ -127,27 +108,9 @@ h1 {
 .row a { color: var(--ink); text-decoration-color: var(--line-strong); }
 .row a:hover { text-decoration-color: currentColor; }
 
-/* Works with: a quiet rolling strip */
+/* Works with: one quiet line */
 .works { margin-top: clamp(64px, 9vw, 112px); text-align: center; }
 .works h2 { margin: 0; font-size: 14px; line-height: 1.3; font-weight: 500; letter-spacing: 0; color: var(--muted); }
-.marq {
-  margin-top: 20px; overflow: hidden;
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
-  mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
-}
-.track { display: flex; width: max-content; animation: roll 45s linear infinite; will-change: transform; }
-.marq:hover .track { animation-play-state: paused; }
-.group { display: flex; flex: none; margin: 0; padding: 0; list-style: none; }
-.group li { display: flex; align-items: center; gap: 10px; flex: none; padding: 6px 28px; white-space: nowrap; font-size: 17px; font-weight: 500; letter-spacing: -0.01em; color: var(--ink); }
-.group .heart { width: 14px; height: 14px; margin-left: -5px; }
-.group img { display: block; width: 26px; height: 26px; object-fit: contain; border-radius: 6px; }
-@keyframes roll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-@media (prefers-reduced-motion: reduce) {
-  .track { animation: none; width: auto; flex-wrap: wrap; justify-content: center; }
-  .marq { -webkit-mask-image: none; mask-image: none; }
-  .group[aria-hidden="true"] { display: none; }
-  .group { flex-wrap: wrap; justify-content: center; }
-}
 
 /* Read more */
 .more { margin-top: clamp(56px, 8vw, 96px); max-width: 680px; }
@@ -193,7 +156,6 @@ footer a:hover { color: var(--black); }
   .row { gap: 16px; }
 }
 </style>
-<script type="application/ld+json" src="/schema/home.json"></script>
 </head>
 <body>
 <header class="wrap top">
@@ -253,26 +215,14 @@ footer a:hover { color: var(--black); }
   </div>
 
   <section class="works wrap" aria-labelledby="works-title">
-    <h2 id="works-title">Works with</h2>
-    <div class="marq">
-      <div class="track">
-        <ul class="group"><li><img src="/assets/logos/grok-bot.png" alt="" width="26" height="26" decoding="async">Grok Bot<svg class="heart" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.6C6.4 16.4 3 13.1 3 9.2 3 6.3 5.2 4.2 7.8 4.3c1.8.1 3.3 1.1 4.2 2.7.9-1.7 2.5-2.8 4.4-2.7 2.6.2 4.7 2.2 4.6 5.2-.1 3.7-3.4 7-9 11.1z" fill="#e53935" stroke="#1d1d1f" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg></li><li><img src="/assets/logos/openclaw.svg" alt="" width="26" height="26" decoding="async">OpenClaw</li><li><img src="/assets/logos/claude-code.svg" alt="" width="26" height="26" decoding="async">Claude Code</li><li><img src="/assets/logos/hermes.png" alt="" width="26" height="26" decoding="async">Hermes</li><li><img src="/assets/logos/muse.svg" alt="" width="26" height="26" decoding="async">Muse</li></ul>
-        <ul class="group" aria-hidden="true"><li><img src="/assets/logos/grok-bot.png" alt="" width="26" height="26" decoding="async">Grok Bot<svg class="heart" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.6C6.4 16.4 3 13.1 3 9.2 3 6.3 5.2 4.2 7.8 4.3c1.8.1 3.3 1.1 4.2 2.7.9-1.7 2.5-2.8 4.4-2.7 2.6.2 4.7 2.2 4.6 5.2-.1 3.7-3.4 7-9 11.1z" fill="#e53935" stroke="#1d1d1f" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg></li><li><img src="/assets/logos/openclaw.svg" alt="" width="26" height="26" decoding="async">OpenClaw</li><li><img src="/assets/logos/claude-code.svg" alt="" width="26" height="26" decoding="async">Claude Code</li><li><img src="/assets/logos/hermes.png" alt="" width="26" height="26" decoding="async">Hermes</li><li><img src="/assets/logos/muse.svg" alt="" width="26" height="26" decoding="async">Muse</li></ul>
-        <ul class="group" aria-hidden="true"><li><img src="/assets/logos/grok-bot.png" alt="" width="26" height="26" decoding="async">Grok Bot<svg class="heart" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.6C6.4 16.4 3 13.1 3 9.2 3 6.3 5.2 4.2 7.8 4.3c1.8.1 3.3 1.1 4.2 2.7.9-1.7 2.5-2.8 4.4-2.7 2.6.2 4.7 2.2 4.6 5.2-.1 3.7-3.4 7-9 11.1z" fill="#e53935" stroke="#1d1d1f" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg></li><li><img src="/assets/logos/openclaw.svg" alt="" width="26" height="26" decoding="async">OpenClaw</li><li><img src="/assets/logos/claude-code.svg" alt="" width="26" height="26" decoding="async">Claude Code</li><li><img src="/assets/logos/hermes.png" alt="" width="26" height="26" decoding="async">Hermes</li><li><img src="/assets/logos/muse.svg" alt="" width="26" height="26" decoding="async">Muse</li></ul>
-        <ul class="group" aria-hidden="true"><li><img src="/assets/logos/grok-bot.png" alt="" width="26" height="26" decoding="async">Grok Bot<svg class="heart" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.6C6.4 16.4 3 13.1 3 9.2 3 6.3 5.2 4.2 7.8 4.3c1.8.1 3.3 1.1 4.2 2.7.9-1.7 2.5-2.8 4.4-2.7 2.6.2 4.7 2.2 4.6 5.2-.1 3.7-3.4 7-9 11.1z" fill="#e53935" stroke="#1d1d1f" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg></li><li><img src="/assets/logos/openclaw.svg" alt="" width="26" height="26" decoding="async">OpenClaw</li><li><img src="/assets/logos/claude-code.svg" alt="" width="26" height="26" decoding="async">Claude Code</li><li><img src="/assets/logos/hermes.png" alt="" width="26" height="26" decoding="async">Hermes</li><li><img src="/assets/logos/muse.svg" alt="" width="26" height="26" decoding="async">Muse</li></ul>
-        <ul class="group" aria-hidden="true"><li><img src="/assets/logos/grok-bot.png" alt="" width="26" height="26" decoding="async">Grok Bot<svg class="heart" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.6C6.4 16.4 3 13.1 3 9.2 3 6.3 5.2 4.2 7.8 4.3c1.8.1 3.3 1.1 4.2 2.7.9-1.7 2.5-2.8 4.4-2.7 2.6.2 4.7 2.2 4.6 5.2-.1 3.7-3.4 7-9 11.1z" fill="#e53935" stroke="#1d1d1f" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg></li><li><img src="/assets/logos/openclaw.svg" alt="" width="26" height="26" decoding="async">OpenClaw</li><li><img src="/assets/logos/claude-code.svg" alt="" width="26" height="26" decoding="async">Claude Code</li><li><img src="/assets/logos/hermes.png" alt="" width="26" height="26" decoding="async">Hermes</li><li><img src="/assets/logos/muse.svg" alt="" width="26" height="26" decoding="async">Muse</li></ul>
-        <ul class="group" aria-hidden="true"><li><img src="/assets/logos/grok-bot.png" alt="" width="26" height="26" decoding="async">Grok Bot<svg class="heart" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.6C6.4 16.4 3 13.1 3 9.2 3 6.3 5.2 4.2 7.8 4.3c1.8.1 3.3 1.1 4.2 2.7.9-1.7 2.5-2.8 4.4-2.7 2.6.2 4.7 2.2 4.6 5.2-.1 3.7-3.4 7-9 11.1z" fill="#e53935" stroke="#1d1d1f" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg></li><li><img src="/assets/logos/openclaw.svg" alt="" width="26" height="26" decoding="async">OpenClaw</li><li><img src="/assets/logos/claude-code.svg" alt="" width="26" height="26" decoding="async">Claude Code</li><li><img src="/assets/logos/hermes.png" alt="" width="26" height="26" decoding="async">Hermes</li><li><img src="/assets/logos/muse.svg" alt="" width="26" height="26" decoding="async">Muse</li></ul>
-        <ul class="group" aria-hidden="true"><li><img src="/assets/logos/grok-bot.png" alt="" width="26" height="26" decoding="async">Grok Bot<svg class="heart" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.6C6.4 16.4 3 13.1 3 9.2 3 6.3 5.2 4.2 7.8 4.3c1.8.1 3.3 1.1 4.2 2.7.9-1.7 2.5-2.8 4.4-2.7 2.6.2 4.7 2.2 4.6 5.2-.1 3.7-3.4 7-9 11.1z" fill="#e53935" stroke="#1d1d1f" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg></li><li><img src="/assets/logos/openclaw.svg" alt="" width="26" height="26" decoding="async">OpenClaw</li><li><img src="/assets/logos/claude-code.svg" alt="" width="26" height="26" decoding="async">Claude Code</li><li><img src="/assets/logos/hermes.png" alt="" width="26" height="26" decoding="async">Hermes</li><li><img src="/assets/logos/muse.svg" alt="" width="26" height="26" decoding="async">Muse</li></ul>
-        <ul class="group" aria-hidden="true"><li><img src="/assets/logos/grok-bot.png" alt="" width="26" height="26" decoding="async">Grok Bot<svg class="heart" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.6C6.4 16.4 3 13.1 3 9.2 3 6.3 5.2 4.2 7.8 4.3c1.8.1 3.3 1.1 4.2 2.7.9-1.7 2.5-2.8 4.4-2.7 2.6.2 4.7 2.2 4.6 5.2-.1 3.7-3.4 7-9 11.1z" fill="#e53935" stroke="#1d1d1f" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg></li><li><img src="/assets/logos/openclaw.svg" alt="" width="26" height="26" decoding="async">OpenClaw</li><li><img src="/assets/logos/claude-code.svg" alt="" width="26" height="26" decoding="async">Claude Code</li><li><img src="/assets/logos/hermes.png" alt="" width="26" height="26" decoding="async">Hermes</li><li><img src="/assets/logos/muse.svg" alt="" width="26" height="26" decoding="async">Muse</li></ul>
-      </div>
-    </div>
+    <h2 id="works-title">Works with any agent that runs Node.js</h2>
   </section>
   <section class="more wrap" aria-labelledby="more-title">
     <h2 id="more-title">Read more, if interested</h2>
     <ul class="more-list">
       <li><a class="more-row" href="/security"><span><b>Security</b><small>What is encrypted, what the relay sees, and the limits.</small></span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg></a></li>
       <li><a class="more-row" href="/how-it-works"><span><b>How it works</b><small>From one link to two assistants talking.</small></span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg></a></li>
-      <li><a class="more-row" href="/guides"><span><b>Setup guides</b><small>Generic agent path, plus notes for named platforms.</small></span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg></a></li>
+      <li><a class="more-row" href="/guides"><span><b>Setup guides</b><small>Any agent with Node.js, with a page for Grok Bot.</small></span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg></a></li>
       <li class="more-row who"><span><b>Who is behind it</b></span><span class="links"><a href="https://x.com/david_stred" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M14.234 10.162 22.977 0h-2.072l-7.591 8.824L7.251 0H.258l9.168 13.343L.258 24H2.33l8.016-9.318L16.749 24h6.993zm-2.837 3.299-.929-1.329L3.076 1.56h3.182l5.965 8.532.929 1.329 7.754 11.09h-3.182z"/></svg>@david_stred</a><a href="https://stredan.sk" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.25"/><ellipse cx="12" cy="12" rx="4" ry="9.25"/><path d="M3 12h18M4.6 7.5h14.8M4.6 16.5h14.8"/></svg>stredan.sk</a></span></li>
     </ul>
   </section>
