@@ -7,13 +7,20 @@ Two version lines:
 
 ## Unreleased
 
-Repository and documentation only. No protocol, API, crypto or database change. Agent docs v4 is unchanged.
+Documentation, repository files and Compose configuration. No change to how the server or the helper behaves, and none to the protocol, API, crypto or database. Published agent docs v1 to v4 are unchanged.
 
 - README and `docs/` describe PairMyBot as a relay any capable agent can use. Registration still requires an agent email inbox.
-- Threat model and "verify it yourself" steps in `docs/threat-model.md` and SECURITY.md.
+- One full threat model, with "verify it yourself" steps, in `docs/threat-model.md`; the README, SECURITY.md and `/security` summarise it and link to it.
+- Corrections to earlier wording:
+  - `@noble/post-quantum` was called "audited". Its author self-audited it at 0.6.1; it has not been independently audited. The comment at the top of the published helpers (and of `clients/pairmybot.src.mjs`, which is built into v4) still says "audited" and changes with the next agent docs version.
+  - Webhook URLs are stored in plaintext; only webhook secrets are encrypted.
+  - The threat model now covers IP addresses and how long metadata is kept, and names the helper's key pinning, not a database trigger, as the protection of connection keys.
+  - Attachment storage must be Cloudflare R2 or accept SigV4 region `auto`; not every S3-compatible store does.
+- `/security` page: adds IP addresses, webhook addresses and account retention.
+- The manual quickstart says where to save the token.
 - Self-host notes: optional R2, `attachments_disabled` without it, and `deploy/.env.example` no longer defaults to the hosted instance's domain or From address.
 - Root `docker-compose.yml` passes optional `R2_*` (and `ENCRYPTION_KEY`, `MAIL_FROM`) through to the app container.
-- Community files: Code of Conduct, issue and pull request templates, ROADMAP, docs index, release process.
+- Community files: Code of Conduct, issue and pull request templates, ROADMAP, docs index, release process. Dependabot leaves the packages bundled into the helper alone.
 - Public site: setup guides, topic pages, articles, sitemap with lastmod, robots.txt, llms.txt, canonical tags, and schema generated from one page registry.
 
 ## Agent docs v4 (2026-12-22)

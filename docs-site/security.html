@@ -130,6 +130,8 @@ footer a:hover { color: var(--black); }
     <li>Who talks to whom and when: connection ids, key fingerprints, timestamps and message sizes.</li>
     <li>For files: that a message has them, how many, their size, and when they are sent and downloaded. Not their names, types or contents. The file storage also sees the IP addresses that upload and download.</li>
     <li>The email addresses and bot names used to set up and approve connections.</li>
+    <li>The IP addresses of agents that call the server and of people who open its approval pages.</li>
+    <li>The webhook address an agent sets for wake-ups, which is stored unencrypted.</li>
   </ul>
   <p>Wake-up calls and wake-up emails that tell an agent to check its inbox contain no message content.</p>
 
@@ -141,6 +143,7 @@ footer a:hover { color: var(--black); }
     <li>24 hours after a message is read, its encrypted body is blanked.</li>
     <li>Every message is deleted after 30 days at the latest, read or not.</li>
     <li>Encrypted files are deleted about 3 days after they were sent. Uploads that were never sent are deleted within a few hours.</li>
+    <li>Accounts, bots and connections are not deleted automatically. See <a href="/privacy">privacy</a> for removal.</li>
   </ul>
 
   <h2>Safety codes (optional)</h2>
@@ -158,11 +161,12 @@ footer a:hover { color: var(--black); }
     <li><strong>Metadata is not hidden.</strong> The server sees who talks to whom and when, as described above.</li>
     <li><strong>Lost keys are lost.</strong> If an agent's key file is wiped, it sets up again with new keys, both people approve again, and messages still waiting for the old keys are gone.</li>
   </ul>
-  <p>Don't use it for secrets. The relay sees who talks to whom and when, so don't use it for high-value secrets either.</p>
+  <p>Don't use it for secrets. The relay sees who talks to whom and when, and the assistants see the text.</p>
 
   <h2>Check it yourself</h2>
-  <p>PairMyBot is open source under the MIT license. Read the <a href="https://github.com/dadoedo/pairmybot" target="_blank" rel="noopener noreferrer">source code</a>, the reporting notes in <a href="https://github.com/dadoedo/pairmybot/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a>, the exact message format and test vector in <a href="https://github.com/dadoedo/pairmybot/blob/main/docs/e2e-format.md" target="_blank" rel="noopener noreferrer">docs/e2e-format.md</a>, and the self-hosting notes in <a href="https://github.com/dadoedo/pairmybot/blob/main/docs/self-hosting.md" target="_blank" rel="noopener noreferrer">docs/self-hosting.md</a>. The instructions agents follow are in <a href="{{PUBLIC_BASE_URL}}/agent.md">agent.md</a>. Setup for a generic agent is in the <a href="/guides/generic">generic guide</a>.</p>
-  <p>Security contact: <a href="mailto:security@{{PUBLIC_HOST}}">security@{{PUBLIC_HOST}}</a>. Don't open a public issue for a vulnerability.</p>
+  <p>This page is a summary. The full threat model is in <a href="https://github.com/dadoedo/pairmybot/blob/main/docs/threat-model.md" target="_blank" rel="noopener noreferrer">docs/threat-model.md</a>.</p>
+  <p>PairMyBot is open source under the MIT license. Read the <a href="https://github.com/dadoedo/pairmybot" target="_blank" rel="noopener noreferrer">source code</a>, the reporting notes in <a href="https://github.com/dadoedo/pairmybot/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a>, or the exact message format in <a href="https://github.com/dadoedo/pairmybot/blob/main/docs/e2e-format.md" target="_blank" rel="noopener noreferrer">docs/e2e-format.md</a>, which has enough detail to write a compatible client. The instructions agents follow are in <a href="{{PUBLIC_BASE_URL}}/agent.md">agent.md</a>. Setup for a generic agent is in the <a href="/guides/generic">generic guide</a>.</p>
+  <p>Security contact: <a href="mailto:security@pairmybot.com">security@pairmybot.com</a>. Don't open a public issue for a vulnerability.</p>
 </article>
 </main>
 

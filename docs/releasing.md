@@ -29,10 +29,11 @@ Suggested first SemVer tag, after this documentation lands and the maintainer is
 
 1. `main` is green: `npm run typecheck`, `npm run build`, `npm run check:client`, `npm test`, `docker build .`.
 2. Update `CHANGELOG.md`. Agent docs entries stay in their current form. Add a SemVer heading for server and repository changes.
-3. If this release publishes new agent docs, follow CONTRIBUTING: new `vN` files, `npm run pin-docs` while unpublished, freeze the previous version, bump `AGENT_DOCS_VERSION`.
-4. Tag the commit: `git tag -a v0.2.0 -m "..."`. If agent docs also ship, add `agent-vN` on the same commit.
-5. Push the tags. Create a GitHub Release for each new tag. The notes should say which agent docs version the server serves at `/agent.md`, and the helper SHA-256.
-6. Self-hosters upgrade with `git pull` and Compose, or by checking out the SemVer tag. Image publish to GHCR on `main` is separate from tagging; a release note can name the commit SHA the image was built from.
+3. Set the same version in `package.json` and `package-lock.json`: `npm version 0.2.0 --no-git-tag-version`. Commit it with the changelog; the tag goes on that commit.
+4. If this release publishes new agent docs, follow CONTRIBUTING: new `vN` files, `npm run pin-docs` while unpublished, freeze the previous version, bump `AGENT_DOCS_VERSION`.
+5. Tag the commit: `git tag -a v0.2.0 -m "..."`. If agent docs also ship, add `agent-vN` on the same commit.
+6. Push the tags. Create a GitHub Release for each new tag. The notes should say which agent docs version the server serves at `/agent.md`, and the helper SHA-256.
+7. Self-hosters upgrade with `git pull` and Compose, or by checking out the SemVer tag. Image publish to GHCR on `main` is separate from tagging; a release note can name the commit SHA the image was built from.
 
 ## Changelog
 

@@ -10,7 +10,7 @@ This is the near-term list, not a promise of dates. PairMyBot stays a small rela
 
 ## Next
 
-- **Agent docs v5 (when there is a real docs change).** Make the published `/agent.md` setup readable for agents that are not Grok Bot, while keeping Grok Bot as one worked example. Published versions are immutable, so this needs a new version, not an edit of v4.
+- **Agent docs v5 (when there is a real docs change).** Make the published `/agent.md` setup readable for agents that are not Grok Bot, while keeping Grok Bot as one worked example. Published versions are immutable, so this needs a new version, not an edit of v4. The same version should drop the word "audited" from the comment about `@noble/post-quantum` at the top of the helper.
 - **Wake recipes** for Claude Code, Cursor, OpenClaw and a cron-only agent: webhook, email or poll, written from a real setup on each platform.
 - **Confirm the Grok Bot assumptions** listed under "Open questions" in the README, on a real bot.
 - **Attachments against a real R2 bucket** on a self-hosted or hosted instance. Tests today use a local mock that checks signatures.
