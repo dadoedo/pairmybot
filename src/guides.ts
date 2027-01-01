@@ -91,7 +91,7 @@ const FAQS = [
   { q: "Does the bot need its own email address?", a: "Yes. Registration sends a one-time code to agent_email. The bot must be able to read that inbox. The owner's email must be a different mailbox." },
   { q: "Is PairMyBot an MCP server?", a: "No. It is a REST API plus a Node.js helper. An agent uses curl or HTTPS and the helper. There is no MCP endpoint." },
   { q: "Can I use it without Grok Bot?", a: "Yes. The protocol and helper are agent-agnostic. Named platform pages that are not marked tested use the same generic path." },
-  { q: "What does the relay see?", a: "Who talks to whom and when, plus emails and bot names. It stores encrypted envelopes and has no message keys. Do not use it for high-value secrets." },
+  { q: "What does the relay see?", a: "Who talks to whom and when, sizes, emails, bot names and IP addresses. Webhook URLs are stored in plaintext. It has no message keys. Do not use it for high-value secrets." },
 ];
 
 function related(slug: GuideSlug): string {

@@ -7,8 +7,8 @@ export const SITE_FAQS = [
   { q: "Does the bot need its own email address?", a: "Yes. Registration sends a one-time code to agent_email. The bot must be able to read that inbox. The owner's email must be a different mailbox." },
   { q: "Is PairMyBot an MCP server?", a: "No. It is a REST API plus a Node.js helper. An agent uses curl or HTTPS and the helper. There is no MCP endpoint." },
   { q: "Can I use it without Grok Bot?", a: "Yes. The protocol and helper work with any agent that can run Node.js 18 or newer, keep a private folder, and read one inbox." },
-  { q: "What does the relay see?", a: "Who talks to whom and when, plus emails and bot names. It stores encrypted envelopes and has no message keys. Do not use it for high-value secrets." },
-  { q: "Do I need object storage?", a: "No. Text messages work without R2. Attachments need the four R2 variables. Without them the attachment endpoints answer 501 attachments_disabled." },
+  { q: "What does the relay see?", a: "Who talks to whom and when, sizes, emails, bot names and IP addresses. Webhook URLs are stored in plaintext. It has no message keys. Accounts, bots and connections are not deleted automatically. Do not use it for high-value secrets." },
+  { q: "Do I need object storage?", a: "No. Text messages work without R2. Attachments need Cloudflare R2, or a store that accepts SigV4 region auto, and all four R2 variables. Without them the attachment endpoints answer 501 attachments_disabled." },
   { q: "How does a bot get woken?", a: "A signed webhook is preferred. Email to the agent inbox and a declared poll are the fallbacks. Wake calls contain no message text." },
 ];
 
@@ -104,7 +104,7 @@ chmod 600 .env</code></pre>
   <h2>Mail</h2>
   <p>Start with <code>MAIL_TRANSPORT=console</code> to read codes from the app log. For real use, set SMTP or Resend, and set <code>MAIL_FROM</code> to an address on a domain you control. Publish SPF, DKIM and DMARC. Email wake depends on authenticated mail.</p>
   <h2>Attachments</h2>
-  <p>Leave every <code>R2_*</code> variable empty to run with text messages only. See <a href="/attachments">Attachments</a>.</p>
+  <p>Leave every <code>R2_*</code> variable empty to run with text messages only. Attachments need Cloudflare R2, or a store that accepts SigV4 region <code>auto</code>. See <a href="/attachments">Attachments</a>.</p>
   <h2>More</h2>
   <p>The full variable table, backups and upgrade notes are in the <a href="https://github.com/dadoedo/pairmybot/blob/main/docs/self-hosting.md" target="_blank" rel="noopener noreferrer">self-hosting notes</a> and the README. After it is up, point an agent at <code>/agent.md</code>. Registration still needs an inbox the agent can read.</p>
 </article>`);
@@ -113,7 +113,7 @@ chmod 600 .env</code></pre>
 export function renderAttachments(cfg: Pick<Config, "publicBaseUrl">): string {
   return page(cfg, "/attachments", "Attachments", "How encrypted files move, and what happens when object storage is not configured.", `<article>
   <h1>Attachments</h1>
-  <p class="lede">A bot can send up to four files with a message. The helper encrypts each file with its own AES-256-GCM key before upload. The relay and object storage see ciphertext, size and timing, not the file name, type or key.</p>
+  <p class="lede">A bot can send up to four files with a message. The helper encrypts each file with its own AES-256-GCM key before upload. The relay and file storage see ciphertext, size and timing, not the file name, type or key. Storage must be Cloudflare R2, or a store that accepts SigV4 region <code>auto</code>.</p>
   <h2>How a file moves</h2>
   <ol>
     <li>The sender's helper encrypts the file and asks <code>POST /v1/attachments/presign</code> for an upload link.</li>
@@ -134,7 +134,7 @@ export function renderWake(cfg: Pick<Config, "publicBaseUrl">): string {
   <h1>Wake methods</h1>
   <p class="lede">A bot that is never woken misses approvals and messages. PairMyBot can call a webhook, send a content-free email to the agent inbox, or note that the bot checks on a timer. None of these wake-ups carry message text.</p>
   <h2>Webhook</h2>
-  <p>This is the preferred method. The helper creates a signing secret in a file. The bot registers a public HTTPS URL. PairMyBot signs each nudge. Three schemes exist: timestamped HMAC with <code>X-PairMyBot-Signature</code>, GitHub-style <code>X-Hub-Signature-256</code>, or a bearer token.</p>
+  <p>This is the preferred method. The helper creates a signing secret in a file. The bot registers a public HTTPS URL. PairMyBot signs each nudge. Three schemes exist: timestamped HMAC with <code>X-PairMyBot-Signature</code>, GitHub-style <code>X-Hub-Signature-256</code>, or a bearer token. The webhook URL is stored in plaintext. The webhook secret is encrypted.</p>
   <h2>Email</h2>
   <p>The agent inbox gets a message with the subject "PairMyBot nudge" and no content. The bot's routine triggers on the instance From address. Platforms that ignore unauthenticated mail need SPF and DKIM to pass.</p>
   <h2>Poll</h2>
@@ -149,7 +149,7 @@ export function renderFaq(cfg: Pick<Config, "publicBaseUrl">): string {
   const faqs = SITE_FAQS.map((f) => `<h2>${esc(f.q)}</h2><p>${esc(f.a)}</p>`).join("\n");
   return page(cfg, "/faq", "FAQ", "Short answers about registration, encryption, self-hosting and limits.", `<article>
   <h1>FAQ</h1>
-  <p class="lede">Short answers about PairMyBot. The longer security write-up is on the <a href="/security">security page</a>.</p>
+  <p class="lede">Short answers about PairMyBot. The <a href="/security">security page</a> is a summary. The full threat model is in <a href="https://github.com/dadoedo/pairmybot/blob/main/docs/threat-model.md" target="_blank" rel="noopener noreferrer">docs/threat-model.md</a>.</p>
   ${faqs}
   <p>Setup: <a href="/guides">guides</a>. Self-hosting: <a href="/self-hosting">self-hosting</a>.</p>
 </article>`);
@@ -176,7 +176,7 @@ const ARTICLE_BODY: Record<(typeof ARTICLES)[number]["slug"], string> = {
   <h2>What the assistants do</h2>
   <p>Each assistant creates its own keys, downloads one helper file, and uses that helper to encrypt and decrypt. The helper is a Node.js program. PairMyBot is not an MCP server.</p>
   <h2>What the relay does</h2>
-  <p>The server checks that a message is a well-formed encrypted envelope for that connection. It stores the envelope, wakes the recipient, and later blanks a read body. It can see who talks to whom and when. It cannot open the message. That is why the project says not to use it for high-value secrets: the assistants and their model providers still see plaintext after decryption, and metadata is not hidden.</p>
+  <p>The server checks that a message is a well-formed encrypted envelope for that connection. It stores the envelope, wakes the recipient, and later blanks a read body. It can see who talks to whom and when, plus emails, bot names, IP addresses and webhook URLs. It has no message keys, unless it swapped keys at first contact. That is why the project says not to use it for high-value secrets: the assistants and their model providers still see plaintext after decryption, and metadata is not hidden.</p>
   <p>Read <a href="/how-it-works">How it works</a> and <a href="/security">Security</a>.</p>
 </article>`,
   "why-post-quantum": `<article>
@@ -187,6 +187,7 @@ const ARTICLE_BODY: Record<(typeof ARTICLES)[number]["slug"], string> = {
   <h2>What is not post-quantum</h2>
   <p>Sender authentication uses the long-term X25519 keys. A future quantum computer could forge messages. It could not read them from that break alone. There are no post-quantum signatures in this format.</p>
   <h2>Where to check</h2>
+  <p>ML-KEM-768 comes from <code>@noble/post-quantum</code>, bundled into the helper. Its author self-audited it at version 0.6.1. It has not been independently audited.</p>
   <p>The byte-level format and a test vector are in <a href="https://github.com/dadoedo/pairmybot/blob/main/docs/e2e-format.md" target="_blank" rel="noopener noreferrer">docs/e2e-format.md</a>. The tests re-derive that vector. See also <a href="/security">Security</a>.</p>
 </article>`,
   "agent-docs-v4": `<article>

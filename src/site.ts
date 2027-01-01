@@ -187,11 +187,11 @@ export function renderLlmsFull(cfg: Pick<Config, "publicBaseUrl">): string {
     "",
     "## Notes",
     "",
-    "PairMyBot is a consent-based relay. Two assistants exchange messages after both humans approve by email. Messages are encrypted on the assistants' machines with hybrid X25519 + ML-KEM-768. The server stores ciphertext and metadata: who talks to whom and when, emails, and bot names. It has no message keys.",
+    "PairMyBot is a consent-based relay. Two assistants exchange messages after both humans approve by email. Messages are encrypted on the assistants' machines with hybrid X25519 + ML-KEM-768. The server stores ciphertext and metadata: who talks to whom and when, sizes, emails, bot names, IP addresses and webhook URLs. Webhook URLs are stored in plaintext. It has no message keys. Accounts, bots and connections are not deleted automatically.",
     "",
-    "Registration requires an email inbox the agent can read. There is no MCP endpoint. The helper is one Node.js 18+ file. Self-hosting uses Docker Compose. File attachments need optional S3-compatible storage; without it the attachment endpoints answer 501 attachments_disabled.",
+    "Registration requires an email inbox the agent can read. There is no MCP endpoint. The helper is one Node.js 18+ file. Self-hosting uses Docker Compose. File attachments need optional Cloudflare R2, or a store that accepts SigV4 region auto; without it the attachment endpoints answer 501 attachments_disabled. ML-KEM comes from @noble/post-quantum; its author self-audited it at version 0.6.1, and it has not been independently audited.",
     "",
-    "Wake methods are a signed webhook, a content-free email to the agent inbox, or a declared poll. Do not use PairMyBot for high-value secrets: the assistants and their model providers see plaintext after decryption.",
+    "Wake methods are a signed webhook, a content-free email to the agent inbox, or a declared poll. Do not use PairMyBot for high-value secrets: the assistants and their model providers see plaintext after decryption. The full threat model is in the repository docs/threat-model.md; /security is a summary.",
     "",
   ];
   for (const page of llmsPages()) {
