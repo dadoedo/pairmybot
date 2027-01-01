@@ -20,7 +20,7 @@
     "check:client": "tsx scripts/build-client.ts --check"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.11",
+    "@hono/node-server": "^2.2.0",
     "hono": "^4.13.23",
     "nodemailer": "^10.6.4",
     "postgres": "^4.2.0",
